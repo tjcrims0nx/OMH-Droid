@@ -63,12 +63,21 @@ jobs:
             echo $! > mock-server.pid
             for i in $(seq 1 30); do curl -sf http://127.0.0.1:18080/v1/models && break || sleep 1; done
             adb logcat -c
-            gradle :app:connectedDebugAndroidTest
+            # Wake + unlock the emulator and disable animations so the
+            # activity window gains focus for Espresso (TCG is slow).
+            adb shell input keyevent KEYCODE_WAKEUP || true
+            adb shell input keyevent 82 || true
+            adb shell settings put global window_animation_scale 0 || true
+            adb shell settings put global transition_animation_scale 0 || true
+            adb shell settings put global animator_duration_scale 0 || true
+            # Run the tests, but keep going to collect diagnostics even if they fail.
+            gradle :app:connectedDebugAndroidTest || TEST_FAILED=1
             adb logcat -d > logcat-raw.txt || true
             sed 's/omh-test-mock-key/[REDACTED]/g' logcat-raw.txt > logcat.txt
             adb pull /sdcard/Android/data/com.openmind.harness/files/ ./emulator-screenshots/ || true
             kill $(cat mock-server.pid) || true
             if grep -q "FATAL EXCEPTION" logcat.txt; then echo "CRASH DETECTED in logcat"; exit 1; fi
+            if [ -n "$TEST_FAILED" ]; then echo "Tests failed"; exit 1; fi
       - name: Upload phone test artifacts
         if: always()
         uses: actions/upload-artifact@v4
@@ -108,12 +117,21 @@ jobs:
             echo $! > mock-server.pid
             for i in $(seq 1 30); do curl -sf http://127.0.0.1:18080/v1/models && break || sleep 1; done
             adb logcat -c
-            gradle :app:connectedDebugAndroidTest
+            # Wake + unlock the emulator and disable animations so the
+            # activity window gains focus for Espresso (TCG is slow).
+            adb shell input keyevent KEYCODE_WAKEUP || true
+            adb shell input keyevent 82 || true
+            adb shell settings put global window_animation_scale 0 || true
+            adb shell settings put global transition_animation_scale 0 || true
+            adb shell settings put global animator_duration_scale 0 || true
+            # Run the tests, but keep going to collect diagnostics even if they fail.
+            gradle :app:connectedDebugAndroidTest || TEST_FAILED=1
             adb logcat -d > logcat-raw.txt || true
             sed 's/omh-test-mock-key/[REDACTED]/g' logcat-raw.txt > logcat.txt
             adb pull /sdcard/Android/data/com.openmind.harness/files/ ./emulator-screenshots/ || true
             kill $(cat mock-server.pid) || true
             if grep -q "FATAL EXCEPTION" logcat.txt; then echo "CRASH DETECTED in logcat"; exit 1; fi
+            if [ -n "$TEST_FAILED" ]; then echo "Tests failed"; exit 1; fi
       - name: Upload tablet test artifacts
         if: always()
         uses: actions/upload-artifact@v4
