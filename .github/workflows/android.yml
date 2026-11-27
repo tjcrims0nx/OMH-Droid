@@ -16,8 +16,7 @@ jobs:
           gradle-version: '8.9'
       - name: Install Android SDK packages
         run: |
-          echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> $GITHUB_PATH
-          sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-35' 'build-tools;35.0.0'
       - run: gradle :app:assembleDebug :app:lintDebug
       - run: sha256sum app/build/outputs/apk/debug/app-debug.apk > SHA256SUMS
       - uses: actions/upload-artifact@v4
@@ -47,7 +46,6 @@ jobs:
           arch: x86_64
           profile: pixel_6
           script: |
-            echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> $GITHUB_PATH
             python3 tests/mock-provider-server.py > mock-server.log 2>&1 &
             echo $! > mock-server.pid
             for i in $(seq 1 30); do curl -sf http://127.0.0.1:18080/v1/models && break || sleep 1; done
@@ -90,7 +88,6 @@ jobs:
           arch: x86_64
           profile: pixel_tablet
           script: |
-            echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> $GITHUB_PATH
             python3 tests/mock-provider-server.py > mock-server.log 2>&1 &
             echo $! > mock-server.pid
             for i in $(seq 1 30); do curl -sf http://127.0.0.1:18080/v1/models && break || sleep 1; done
