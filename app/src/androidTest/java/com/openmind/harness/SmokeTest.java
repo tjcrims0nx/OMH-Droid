@@ -180,7 +180,7 @@ public class SmokeTest {
     }
 
     @Test
-    public void screenRotation() {
+    public void screenRotation() throws Exception {
         UiDevice device = UiDevice.getInstance(
                 InstrumentationRegistry.getInstrumentation());
         try (ActivityScenario<MainActivity> scenario =
