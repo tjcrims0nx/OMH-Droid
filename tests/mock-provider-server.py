@@ -1,0 +1,71 @@
+#!/usr/bin/env python3
+"""Mock provider server for OMH-Droid emulator smoke tests.
+
+Listens on 127.0.0.1:18080. The Android emulator reaches the CI host
+at 10.0.2.2, so the app configures its provider base URL as
+http://10.0.2.2:18080 (OpenAI) or http://10.0.2.2:18080 (Anthropic).
+
+Endpoints:
+  POST /chat/completions  -> OpenAI-format reply "mock openai reply"
+  POST /messages          -> Anthropic-format reply "mock anthropic reply"
+  GET  /v1/models         -> model list
+
+Logs method + path ONLY. Never logs headers or bodies, so no API key
+or request content can leak into CI logs.
+"""
+import json
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+HOST = "127.0.0.1"
+PORT = 18080
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, fmt, *args):
+        # Log method + path only (self.command, self.path). Never headers/bodies.
+        print(f"{self.command} {self.path}", flush=True)
+
+    def _send_json(self, obj, status=200):
+        body = json.dumps(obj).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        if self.path == "/v1/models":
+            self._send_json({"object": "list", "data": [
+                {"id": "mock-openai-model", "object": "model"},
+                {"id": "mock-anthropic-model", "object": "model"},
+            ]})
+        else:
+            self._send_json({"error": "not found"}, status=404)
+
+    def do_POST(self):
+        # Drain the body without logging or inspecting it.
+        length = int(self.headers.get("Content-Length") or 0)
+        if length:
+            self.rfile.read(length)
+        if self.path == "/chat/completions":
+            self._send_json({
+                "id": "chatcmpl-mock",
+                "object": "chat.completion",
+                "choices": [{"index": 0, "message": {
+                    "role": "assistant", "content": "mock openai reply"}}],
+            })
+        elif self.path == "/messages":
+            self._send_json({
+                "id": "msg-mock",
+                "type": "message",
+                "role": "assistant",
+                "content": [{"type": "text", "text": "mock anthropic reply"}],
+            })
+        else:
+            self._send_json({"error": "not found"}, status=404)
+
+
+if __name__ == "__main__":
+    server = ThreadingHTTPServer((HOST, PORT), Handler)
+    print(f"Mock provider server listening on {HOST}:{PORT}", flush=True)
+    server.serve_forever()
