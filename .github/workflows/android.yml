@@ -17,11 +17,21 @@ jobs:
       - name: Install Android SDK packages
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-35' 'build-tools;35.0.0'
-      - run: gradle :app:assembleDebug :app:lintDebug
-      - run: sha256sum app/build/outputs/apk/debug/app-debug.apk > SHA256SUMS
+      - run: gradle :app:assembleDebug
+      - run: gradle :app:lintDebug
+      - name: Hash the APK
+        if: always()
+        run: |
+          if [ -f app/build/outputs/apk/debug/app-debug.apk ]; then
+            sha256sum app/build/outputs/apk/debug/app-debug.apk > SHA256SUMS
+          else
+            echo "No APK was produced; nothing to hash."
+          fi
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: OMH-Android-debug
+          if-no-files-found: warn
           path: |
             app/build/outputs/apk/debug/app-debug.apk
             SHA256SUMS
@@ -40,11 +50,14 @@ jobs:
           gradle-version: '8.9'
       - name: Phone emulator smoke tests
         uses: reactivecircus/android-emulator-runner@v2
+        env:
+          ANDROID_I_WANT_MY_TCG: 'yes'
         with:
           api-level: 34
           target: google_apis
           arch: x86_64
           profile: pixel_6
+          emulator-boot-timeout: 1200
           script: |
             python3 tests/mock-provider-server.py > mock-server.log 2>&1 &
             echo $! > mock-server.pid
@@ -82,11 +95,14 @@ jobs:
           gradle-version: '8.9'
       - name: Tablet emulator smoke tests
         uses: reactivecircus/android-emulator-runner@v2
+        env:
+          ANDROID_I_WANT_MY_TCG: 'yes'
         with:
           api-level: 34
           target: google_apis
           arch: x86_64
           profile: pixel_tablet
+          emulator-boot-timeout: 1200
           script: |
             python3 tests/mock-provider-server.py > mock-server.log 2>&1 &
             echo $! > mock-server.pid
