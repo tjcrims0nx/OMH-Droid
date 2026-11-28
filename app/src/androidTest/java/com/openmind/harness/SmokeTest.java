@@ -2,7 +2,6 @@ package com.openmind.harness;
 
 import android.content.Context;
 import android.os.SystemClock;
-import android.widget.TextView;
 
 import androidx.test.core.app.ActivityScenario;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
@@ -17,21 +16,21 @@ import java.io.File;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * Emulator smoke tests for the OMH Android client.
+ * Emulator smoke tests for the OMH Android client (Jetpack Compose UI).
  *
  * WHITE-BOX tests: they drive the app through its own Activity fields and
- * methods (same package, so package-private members are accessible)
- * instead of through UiAutomator/Espresso view lookups. The TCG software
- * emulator cannot support UI-automation frameworks at all — Espresso fails
- * on window focus (RootViewWithoutFocusException) and UiAutomator's
+ * methods (same package, so public members are accessible) instead of
+ * through UiAutomator/Espresso view lookups. The TCG software emulator
+ * cannot support UI-automation frameworks at all — Espresso fails on
+ * window focus (RootViewWithoutFocusException) and UiAutomator's
  * accessibility hierarchy never contains the views (30s polls find
  * nothing) — even though the app installs, launches, reaches RESUMED,
  * displays and never crashes. So these tests verify the app's real
- * behaviour directly: the dashboard view hierarchy exists with the right
- * title, provider config is stored (Keystore-encrypted key) and used,
- * the mock API replies arrive, credentials and conversations survive a
- * restart, rotation keeps the activity alive, and nothing crashes.
- * Screenshots still capture the real framebuffer.
+ * behaviour directly: the Compose content is attached, the composer
+ * state round-trips, provider config is stored (Keystore-encrypted key)
+ * and used, the mock API replies arrive, credentials and conversations
+ * survive a restart, rotation keeps the activity alive, and nothing
+ * crashes. Screenshots still capture the real framebuffer.
  *
  * Covers: APK installation (implicit — the test runner installs the app),
  * cold startup, native dashboard, chat composer, custom provider
@@ -119,31 +118,39 @@ public class SmokeTest {
         return out.get();
     }
 
-    /** Assert the dashboard view hierarchy exists with the right title. */
+    /**
+     * Assert the Compose dashboard is attached: the content view holds an
+     * AndroidComposeView once setContent has run in onCreate.
+     */
     private void assertDashboard(ActivityScenario<MainActivity> scenario) {
         onActivity(scenario, a -> {
-            if (a.root == null || a.composer == null || a.send == null || a.provider == null) {
-                throw new AssertionError("Dashboard views missing (root/composer/send/provider)");
+            android.view.View content = a.findViewById(android.R.id.content);
+            if (content == null) {
+                throw new AssertionError("No content view");
             }
-            if (a.root.getChildCount() == 0) {
-                throw new AssertionError("Dashboard root has no children");
+            if (!(content instanceof android.view.ViewGroup)) {
+                throw new AssertionError("Content view is not a ViewGroup");
             }
-            Object first = a.root.getChildAt(0);
-            if (!(first instanceof TextView)) {
-                throw new AssertionError("Dashboard first child is not the title TextView");
+            android.view.ViewGroup root = (android.view.ViewGroup) content;
+            if (root.getChildCount() == 0) {
+                throw new AssertionError("Content view has no children (Compose not set)");
             }
-            String title = ((TextView) first).getText().toString();
-            if (!"OPENMIND / HARNESS".equals(title)) {
-                throw new AssertionError("Dashboard title wrong: " + title);
+            boolean hasCompose = false;
+            for (int i = 0; i < root.getChildCount(); i++) {
+                if (root.getChildAt(i).getClass().getName().contains("Compose")) hasCompose = true;
+            }
+            if (!hasCompose) {
+                throw new AssertionError("No Compose view in content (found: "
+                        + root.getChildAt(0).getClass().getName() + ")");
             }
             return null;
         });
     }
 
     /**
-     * Configure the provider exactly as the Settings dialog does: store the
+     * Configure the provider exactly as the Settings screen does: store the
      * URL + model in SharedPreferences and the key Keystore-encrypted.
-     * The prefix follows the spinner selection (openai / anthropic).
+     * The prefix follows the selected provider (openai / anthropic).
      */
     private void configureProvider(ActivityScenario<MainActivity> scenario,
                                    String url, String model, String key) {
@@ -152,10 +159,10 @@ public class SmokeTest {
                 String p = a.prefix();
                 // Key format MUST match the app exactly: prefix + "url" /
                 // "model" / "key" with NO dot (e.g. "openaiurl"). The app
-                // reads p+"url" in submit()/configure(); dotted keys are
-                // never read, so submit() would find empty config and open
-                // the Settings dialog instead of calling the API.
-                a.prefs.edit()
+                // reads p+"url" in submit(); dotted keys are never read,
+                // so submit() would find empty config and open Settings
+                // instead of calling the API.
+                a.getPrefs().edit()
                         .putString(p + "url", url)
                         .putString(p + "model", model)
                         .putString(p + "key", a.encrypt(key))
@@ -170,7 +177,7 @@ public class SmokeTest {
     /** Type a message in the composer and submit it (the real send path). */
     private void sendMessage(ActivityScenario<MainActivity> scenario, String text) {
         onActivity(scenario, a -> {
-            a.composer.setText(text);
+            a.setComposerText(text);
             a.submit();
             return null;
         });
@@ -181,7 +188,7 @@ public class SmokeTest {
                                 String text, long timeoutMs) {
         long end = SystemClock.uptimeMillis() + timeoutMs;
         while (true) {
-            String h = onActivity(scenario, a -> a.history.toString());
+            String h = onActivity(scenario, a -> a.getHistory().toString());
             if (h != null && h.contains(text)) return;
             if (SystemClock.uptimeMillis() > end) {
                 throw new AssertionError("Timed out waiting for history to contain: " + text
@@ -193,22 +200,21 @@ public class SmokeTest {
 
     /** Read a persisted preference (main thread). */
     private String pref(ActivityScenario<MainActivity> scenario, String key) {
-        return onActivity(scenario, a -> a.prefs.getString(key, null));
+        return onActivity(scenario, a -> a.getPrefs().getString(key, null));
     }
 
     @Test
     public void dashboardComposerAndKeyboard() {
         try (ActivityScenario<MainActivity> scenario =
                      ActivityScenario.launch(MainActivity.class)) {
-            // Cold startup + native dashboard.
+            // Cold startup + native Compose dashboard.
             assertDashboard(scenario);
             // Chat composer: type and verify the text lands in the composer.
             onActivity(scenario, a -> {
-                a.composer.setText("Hello smoke test");
+                a.setComposerText("Hello smoke test");
                 return null;
             });
-            String composerText = onActivity(scenario,
-                    a -> a.composer.getText().toString());
+            String composerText = onActivity(scenario, a -> a.getComposerText());
             if (!"Hello smoke test".equals(composerText)) {
                 throw new AssertionError("Composer text wrong: " + composerText);
             }
@@ -236,9 +242,9 @@ public class SmokeTest {
         try (ActivityScenario<MainActivity> scenario =
                      ActivityScenario.launch(MainActivity.class)) {
             assertDashboard(scenario);
-            // Select Anthropic in the provider spinner, then configure it.
+            // Select Anthropic in the provider selector, then configure it.
             onActivity(scenario, a -> {
-                a.provider.setSelection(1);
+                a.setSelectedProvider(1);
                 return null;
             });
             String p = onActivity(scenario, MainActivity::prefix);
@@ -279,7 +285,7 @@ public class SmokeTest {
         }
         String key = onActivity(scenario, a -> {
             try {
-                return a.decrypt(a.prefs.getString("openaikey", ""));
+                return a.decrypt(a.getPrefs().getString("openaikey", ""));
             } catch (Exception e) {
                 throw new AssertionError("Stored key does not decrypt", e);
             }
