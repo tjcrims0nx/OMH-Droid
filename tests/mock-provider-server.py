@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Mock provider server for OMH-Droid emulator smoke tests.
 
-Listens on 127.0.0.1:18080. The Android emulator reaches the CI host
-at 10.0.2.2, so the app configures its provider base URL as
-http://10.0.2.2:18080 (OpenAI) or http://10.0.2.2:18080 (Anthropic).
+Listens on 0.0.0.0:18080 (all interfaces). The emulator reaches it via
+adb reverse (its own localhost:18080 forwards to the host), so the app
+configures its provider base URL as http://127.0.0.1:18080. Binding
+127.0.0.1 only refused the emulator's connections even though the
+server was alive (run 46100550688: ConnectException to 10.0.2.2:18080).
 
 Endpoints:
   POST /chat/completions  -> OpenAI-format reply "mock openai reply"
@@ -23,7 +25,7 @@ import re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
-HOST = "127.0.0.1"
+HOST = "0.0.0.0"
 PORT = 18080
 UPLOAD_DIR = "uploads"
 

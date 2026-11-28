@@ -72,6 +72,10 @@ jobs:
             adb shell settings put global window_animation_scale 0 || true
             adb shell settings put global transition_animation_scale 0 || true
             adb shell settings put global animator_duration_scale 0 || true
+            # Forward the emulator's localhost:18080 to the host so the app
+            # and the test reach the mock server without the 10.0.2.2
+            # gateway (which refused connections even with the server alive).
+            adb reverse tcp:18080 tcp:18080 || true
             curl -sf http://127.0.0.1:18080/v1/models && echo "mock server alive before tests" || echo "MOCK SERVER NOT ALIVE before tests"
             # Run the tests, but keep going to collect diagnostics even if they fail.
             # Use a flag FILE (not a shell variable): the runner executes each
@@ -133,6 +137,10 @@ jobs:
             adb shell settings put global window_animation_scale 0 || true
             adb shell settings put global transition_animation_scale 0 || true
             adb shell settings put global animator_duration_scale 0 || true
+            # Forward the emulator's localhost:18080 to the host so the app
+            # and the test reach the mock server without the 10.0.2.2
+            # gateway (which refused connections even with the server alive).
+            adb reverse tcp:18080 tcp:18080 || true
             curl -sf http://127.0.0.1:18080/v1/models && echo "mock server alive before tests" || echo "MOCK SERVER NOT ALIVE before tests"
             # Run the tests, but keep going to collect diagnostics even if they fail.
             # Use a flag FILE (not a shell variable): the runner executes each
