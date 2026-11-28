@@ -90,15 +90,14 @@ public class SmokeTest {
     }
 
     private void assertVisible(String text) {
-        if (!device.findObject(new UiSelector().text(text)).exists()) {
-            throw new AssertionError("Expected visible text not found: " + text);
-        }
+        // Poll (do not check once): on slow TCG the accessibility tree lags
+        // behind the activity actually drawing, so an immediate .exists()
+        // fails even though the view appears a moment later.
+        waitFor(new UiSelector().text(text), 30000);
     }
 
     private void assertVisibleContains(String text) {
-        if (!device.findObject(new UiSelector().textContains(text)).exists()) {
-            throw new AssertionError("Expected visible text (contains) not found: " + text);
-        }
+        waitFor(new UiSelector().textContains(text), 30000);
     }
 
     /** Poll until text containing the given string appears. */
