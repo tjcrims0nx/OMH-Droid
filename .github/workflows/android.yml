@@ -38,7 +38,7 @@ jobs:
 
   phone:
     needs: build
-    runs-on: macos-15
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -50,10 +50,12 @@ jobs:
           gradle-version: '8.9'
       - name: Phone emulator smoke tests
         uses: reactivecircus/android-emulator-runner@v2
+        env:
+          ANDROID_I_WANT_MY_TCG: 'yes'
         with:
           api-level: 34
-          target: google_apis
-          arch: arm64-v8a
+          target: default
+          arch: x86_64
           profile: pixel_6
           emulator-boot-timeout: 1200
           script: |
@@ -64,6 +66,9 @@ jobs:
             # Wake + unlock the emulator and disable animations so the
             # activity window gains focus for Espresso (TCG is slow).
             adb shell input keyevent KEYCODE_WAKEUP || true
+            adb shell wm dismiss-keyguard || true
+            adb shell input keyevent 82 || true
+            adb shell input swipe 500 1500 500 500 || true
             adb shell input keyevent 82 || true
             adb shell settings put global window_animation_scale 0 || true
             adb shell settings put global transition_animation_scale 0 || true
@@ -90,7 +95,7 @@ jobs:
 
   tablet:
     needs: build
-    runs-on: macos-15
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -102,10 +107,12 @@ jobs:
           gradle-version: '8.9'
       - name: Tablet emulator smoke tests
         uses: reactivecircus/android-emulator-runner@v2
+        env:
+          ANDROID_I_WANT_MY_TCG: 'yes'
         with:
           api-level: 34
-          target: google_apis
-          arch: arm64-v8a
+          target: default
+          arch: x86_64
           profile: pixel_tablet
           emulator-boot-timeout: 1200
           script: |
@@ -116,6 +123,9 @@ jobs:
             # Wake + unlock the emulator and disable animations so the
             # activity window gains focus for Espresso (TCG is slow).
             adb shell input keyevent KEYCODE_WAKEUP || true
+            adb shell wm dismiss-keyguard || true
+            adb shell input keyevent 82 || true
+            adb shell input swipe 500 1500 500 500 || true
             adb shell input keyevent 82 || true
             adb shell settings put global window_animation_scale 0 || true
             adb shell settings put global transition_animation_scale 0 || true
