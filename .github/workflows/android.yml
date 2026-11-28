@@ -59,7 +59,7 @@ jobs:
           profile: pixel_6
           emulator-boot-timeout: 1200
           script: |
-            python3 tests/mock-provider-server.py > mock-server.log 2>&1 & echo $! > mock-server.pid
+            nohup python3 tests/mock-provider-server.py > mock-server.log 2>&1 & echo $! > mock-server.pid
             for i in $(seq 1 30); do curl -sf http://127.0.0.1:18080/v1/models && break || sleep 1; done
             adb logcat -c
             # Wake + unlock the emulator and disable animations so the
@@ -72,10 +72,12 @@ jobs:
             adb shell settings put global window_animation_scale 0 || true
             adb shell settings put global transition_animation_scale 0 || true
             adb shell settings put global animator_duration_scale 0 || true
+            curl -sf http://127.0.0.1:18080/v1/models && echo "mock server alive before tests" || echo "MOCK SERVER NOT ALIVE before tests"
             # Run the tests, but keep going to collect diagnostics even if they fail.
             # Use a flag FILE (not a shell variable): the runner executes each
             # script line as a separate `sh -c`, so variables do not persist.
             gradle :app:connectedDebugAndroidTest || touch test-failed.flag
+            curl -sf http://127.0.0.1:18080/v1/models && echo "mock server alive after tests" || echo "MOCK SERVER NOT ALIVE after tests"
             adb logcat -d > logcat-raw.txt || true
             sed 's/omh-test-mock-key/[REDACTED]/g' logcat-raw.txt > logcat.txt
             adb pull /sdcard/Android/data/com.openmind.harness/files/ ./emulator-screenshots/ || true
@@ -118,7 +120,7 @@ jobs:
           profile: pixel_tablet
           emulator-boot-timeout: 1200
           script: |
-            python3 tests/mock-provider-server.py > mock-server.log 2>&1 & echo $! > mock-server.pid
+            nohup python3 tests/mock-provider-server.py > mock-server.log 2>&1 & echo $! > mock-server.pid
             for i in $(seq 1 30); do curl -sf http://127.0.0.1:18080/v1/models && break || sleep 1; done
             adb logcat -c
             # Wake + unlock the emulator and disable animations so the
@@ -131,10 +133,12 @@ jobs:
             adb shell settings put global window_animation_scale 0 || true
             adb shell settings put global transition_animation_scale 0 || true
             adb shell settings put global animator_duration_scale 0 || true
+            curl -sf http://127.0.0.1:18080/v1/models && echo "mock server alive before tests" || echo "MOCK SERVER NOT ALIVE before tests"
             # Run the tests, but keep going to collect diagnostics even if they fail.
             # Use a flag FILE (not a shell variable): the runner executes each
             # script line as a separate `sh -c`, so variables do not persist.
             gradle :app:connectedDebugAndroidTest || touch test-failed.flag
+            curl -sf http://127.0.0.1:18080/v1/models && echo "mock server alive after tests" || echo "MOCK SERVER NOT ALIVE after tests"
             adb logcat -d > logcat-raw.txt || true
             sed 's/omh-test-mock-key/[REDACTED]/g' logcat-raw.txt > logcat.txt
             adb pull /sdcard/Android/data/com.openmind.harness/files/ ./emulator-screenshots/ || true
