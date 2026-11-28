@@ -42,12 +42,15 @@ import java.util.concurrent.atomic.AtomicReference;
  * on the CI host. The emulator reaches it at its own localhost:18080,
  * forwarded to the host by `adb reverse tcp:18080 tcp:18080` (the
  * 10.0.2.2 gateway refused connections even with the server alive).
+ * NOTE: use the hostname "localhost", NOT the IP literal 127.0.0.1 —
+ * Android's network security config treats them as different domains,
+ * and only "localhost" (plus 10.0.2.2) is allowlisted for cleartext.
  * The app allows plain HTTP to 10.0.2.2/localhost in debug builds only.
  */
 @RunWith(AndroidJUnit4.class)
 public class SmokeTest {
 
-    private static final String MOCK_URL = "http://127.0.0.1:18080";
+    private static final String MOCK_URL = "http://localhost:18080";
     private static final String MOCK_KEY = "omh-test-mock-key";
 
     private UiDevice device;

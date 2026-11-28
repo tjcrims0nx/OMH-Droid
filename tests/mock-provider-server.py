@@ -3,7 +3,7 @@
 
 Listens on 0.0.0.0:18080 (all interfaces). The emulator reaches it via
 adb reverse (its own localhost:18080 forwards to the host), so the app
-configures its provider base URL as http://127.0.0.1:18080. Binding
+configures its provider base URL as http://localhost:18080. Binding
 127.0.0.1 only refused the emulator's connections even though the
 server was alive (run 46100550688: ConnectException to 10.0.2.2:18080).
 
