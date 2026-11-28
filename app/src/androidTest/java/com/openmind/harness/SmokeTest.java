@@ -74,6 +74,17 @@ public class SmokeTest {
     private UiObject waitFor(UiSelector sel, long timeoutMs) {
         UiObject o = device.findObject(sel);
         if (o.waitForExists(timeoutMs)) return o;
+        // Diagnostic: dump the accessibility hierarchy so CI can show
+        // whether the tree is empty/stale or just missing this node.
+        // TCG is so slow the dumps may time out or return an empty tree.
+        try {
+            Context ctx = InstrumentationRegistry.getInstrumentation().getTargetContext();
+            File dir = ctx.getExternalFilesDir(null);
+            if (dir != null) {
+                device.dumpWindowHierarchy(new File(dir, "hierarchy-dump.xml"));
+            }
+        } catch (Exception ignored) {
+        }
         throw new AssertionError("Object not found: " + sel);
     }
 
