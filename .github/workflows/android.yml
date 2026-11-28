@@ -86,6 +86,10 @@ jobs:
             git fetch origin main --depth 100
             git worktree add ./old-app ee44ac3
             gradle -p old-app :app:assembleDebug
+            # Wait for the package manager service: the emulator reports
+            # "booted" before system services are ready, and installing
+            # too soon fails "Can't find service: package".
+            for i in $(seq 1 60); do adb shell service check package 2>/dev/null | grep -q "found" && break || sleep 2; done
             adb install old-app/app/build/outputs/apk/debug/app-debug.apk
             gradle :app:assembleDebugAndroidTest
             adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
@@ -168,6 +172,10 @@ jobs:
             git fetch origin main --depth 100
             git worktree add ./old-app ee44ac3
             gradle -p old-app :app:assembleDebug
+            # Wait for the package manager service: the emulator reports
+            # "booted" before system services are ready, and installing
+            # too soon fails "Can't find service: package".
+            for i in $(seq 1 60); do adb shell service check package 2>/dev/null | grep -q "found" && break || sleep 2; done
             adb install old-app/app/build/outputs/apk/debug/app-debug.apk
             gradle :app:assembleDebugAndroidTest
             adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
