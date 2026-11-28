@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- androidTest manifest: wire the test APK's network security config so
+     the test process can POST screenshots to the mock server on the
+     emulator host (http://10.0.2.2:18080). The app APK has its own debug
+     config; the test APK needs its own because it runs in a separate
+     process. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application android:networkSecurityConfig="@xml/network_security_config" />
+</manifest>

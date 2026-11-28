@@ -95,7 +95,12 @@ public class SmokeTest {
             try (java.io.InputStream in = c.getInputStream()) {
                 while (in.read() != -1) { /* drain */ }
             }
-        } catch (Exception ignored) {
+        } catch (Exception e) {
+            // Log the failure (class + message only, never file content)
+            // so a broken upload is diagnosable from logcat instead of
+            // silently losing the screenshot.
+            android.util.Log.w("SmokeTest",
+                    "Screenshot upload failed for " + name + ": " + e);
         } finally {
             if (c != null) c.disconnect();
         }
@@ -140,10 +145,15 @@ public class SmokeTest {
         onActivity(scenario, a -> {
             try {
                 String p = a.prefix();
+                // Key format MUST match the app exactly: prefix + "url" /
+                // "model" / "key" with NO dot (e.g. "openaiurl"). The app
+                // reads p+"url" in submit()/configure(); dotted keys are
+                // never read, so submit() would find empty config and open
+                // the Settings dialog instead of calling the API.
                 a.prefs.edit()
-                        .putString(p + ".url", url)
-                        .putString(p + ".model", model)
-                        .putString(p + ".key", a.encrypt(key))
+                        .putString(p + "url", url)
+                        .putString(p + "model", model)
+                        .putString(p + "key", a.encrypt(key))
                         .commit();
             } catch (Exception e) {
                 throw new AssertionError("Failed to store provider config", e);
@@ -254,8 +264,8 @@ public class SmokeTest {
         waitForHistory(scenario, "mock openai reply", 10000);
         // Credential persistence: the stored key still decrypts, and the
         // URL + model are still in SharedPreferences.
-        String url = pref(scenario, "openai.url");
-        String model = pref(scenario, "openai.model");
+        String url = pref(scenario, "openaiurl");
+        String model = pref(scenario, "openaimodel");
         if (!MOCK_URL.equals(url)) {
             throw new AssertionError("Persisted URL wrong: " + url);
         }
@@ -264,7 +274,7 @@ public class SmokeTest {
         }
         String key = onActivity(scenario, a -> {
             try {
-                return a.decrypt(a.prefs.getString("openai.key", ""));
+                return a.decrypt(a.prefs.getString("openaikey", ""));
             } catch (Exception e) {
                 throw new AssertionError("Stored key does not decrypt", e);
             }
