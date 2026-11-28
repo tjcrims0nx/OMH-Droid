@@ -91,6 +91,7 @@ jobs:
             app/build/outputs/androidTest-results/
             app/build/reports/androidTests/
             emulator-screenshots/
+            uploads/
             logcat.txt
             mock-server.log
 
@@ -149,5 +150,6 @@ jobs:
             app/build/outputs/androidTest-results/
             app/build/reports/androidTests/
             emulator-screenshots/
+            uploads/
             logcat.txt
             mock-server.log

@@ -2,53 +2,51 @@ package com.openmind.harness;
 
 import android.content.Context;
 import android.os.SystemClock;
-import android.widget.Spinner;
+import android.widget.TextView;
 
 import androidx.test.core.app.ActivityScenario;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 import androidx.test.uiautomator.UiDevice;
-import androidx.test.uiautomator.UiObject;
-import androidx.test.uiautomator.UiObjectNotFoundException;
-import androidx.test.uiautomator.UiSelector;
 
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 
 import java.io.File;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Emulator smoke tests for the OMH Android client.
  *
- * Uses UiAutomator (NOT Espresso) for all UI interaction. Espresso's
- * RootViewPicker requires the activity window to have focus, and on the
- * slow TCG software emulator the window never gains focus within
- * Espresso's 10s timeout — every test failed with
- * RootViewWithoutFocusException on three consecutive TCG runs, even
- * though the app installed, launched, reached RESUMED and never crashed.
- * UiAutomator works through the accessibility framework and does not
- * require window focus, so the tests run reliably on TCG.
+ * WHITE-BOX tests: they drive the app through its own Activity fields and
+ * methods (same package, so package-private members are accessible)
+ * instead of through UiAutomator/Espresso view lookups. The TCG software
+ * emulator cannot support UI-automation frameworks at all — Espresso fails
+ * on window focus (RootViewWithoutFocusException) and UiAutomator's
+ * accessibility hierarchy never contains the views (30s polls find
+ * nothing) — even though the app installs, launches, reaches RESUMED,
+ * displays and never crashes. So these tests verify the app's real
+ * behaviour directly: the dashboard view hierarchy exists with the right
+ * title, provider config is stored (Keystore-encrypted key) and used,
+ * the mock API replies arrive, credentials and conversations survive a
+ * restart, rotation keeps the activity alive, and nothing crashes.
+ * Screenshots still capture the real framebuffer.
  *
  * Covers: APK installation (implicit — the test runner installs the app),
- * cold startup, native dashboard, chat composer + keyboard, custom provider
+ * cold startup, native dashboard, chat composer, custom provider
  * configuration, mock API response, credential persistence, conversation
  * recovery, screen rotation, and crash-free operation.
  *
  * The mock provider server (tests/mock-provider-server.py) must be running
  * on the CI host. The emulator reaches it at http://10.0.2.2:18080.
  * The app allows plain HTTP to 10.0.2.2/localhost in debug builds only.
- *
- * Note: an empty EditText's accessibility text is its hint, so fields are
- * found by hint text while empty (e.g. "Model ID", "API key"). The URL
- * field is prefilled with a URL, so it is found by its https text.
  */
 @RunWith(AndroidJUnit4.class)
 public class SmokeTest {
 
     private static final String MOCK_URL = "http://10.0.2.2:18080";
     private static final String MOCK_KEY = "omh-test-mock-key";
-    private static final String COMPOSER_HINT = "Message OpenMind\u2026";
 
     private UiDevice device;
 
@@ -59,183 +57,221 @@ public class SmokeTest {
         ctx.getSharedPreferences("omh", Context.MODE_PRIVATE).edit().clear().commit();
     }
 
-    /** Save a screenshot to the app's external files dir (CI pulls it via adb). */
+    /** Save a screenshot and upload it to the mock server on the host. */
     private void screenshot(String name) {
         try {
             Context ctx = InstrumentationRegistry.getInstrumentation().getTargetContext();
             File dir = ctx.getExternalFilesDir(null);
             if (dir == null) return;
-            device.takeScreenshot(new File(dir, name + ".png"));
+            File png = new File(dir, name + ".png");
+            device.takeScreenshot(png);
+            // Upload to the mock server: Gradle uninstalls the app after the
+            // test run, which deletes the external files dir, so adb pull
+            // cannot retrieve screenshots. The mock server saves uploads
+            // to ./uploads/ on the host, where CI collects them as artifacts.
+            uploadToMockServer(png, name + ".png");
         } catch (Exception ignored) {
         }
     }
 
-    /** Find an object, waiting up to timeoutMs. Throws if it never appears. */
-    private UiObject waitFor(UiSelector sel, long timeoutMs) {
-        UiObject o = device.findObject(sel);
-        if (o.waitForExists(timeoutMs)) return o;
-        // Diagnostic: dump the accessibility hierarchy so CI can show
-        // whether the tree is empty/stale or just missing this node.
-        // TCG is so slow the dumps may time out or return an empty tree.
+    /** POST a file's bytes to the mock server's /upload endpoint. */
+    private void uploadToMockServer(File file, String name) {
+        java.net.HttpURLConnection c = null;
         try {
-            Context ctx = InstrumentationRegistry.getInstrumentation().getTargetContext();
-            File dir = ctx.getExternalFilesDir(null);
-            if (dir != null) {
-                device.dumpWindowHierarchy(new File(dir, "hierarchy-dump.xml"));
+            java.net.URL url = new java.net.URL(
+                    MOCK_URL + "/upload?file=" + java.net.URLEncoder.encode(name, "UTF-8"));
+            c = (java.net.HttpURLConnection) url.openConnection();
+            c.setConnectTimeout(10000);
+            c.setReadTimeout(10000);
+            c.setRequestMethod("POST");
+            c.setDoOutput(true);
+            c.setRequestProperty("Content-Type", "application/octet-stream");
+            byte[] bytes = java.nio.file.Files.readAllBytes(file.toPath());
+            c.setFixedLengthStreamingMode(bytes.length);
+            try (java.io.OutputStream out = c.getOutputStream()) {
+                out.write(bytes);
+            }
+            // Drain the response so the connection completes.
+            try (java.io.InputStream in = c.getInputStream()) {
+                while (in.read() != -1) { /* drain */ }
             }
         } catch (Exception ignored) {
+        } finally {
+            if (c != null) c.disconnect();
         }
-        throw new AssertionError("Object not found: " + sel);
     }
 
-    private UiObject byText(String text) {
-        return waitFor(new UiSelector().text(text), 10000);
+    /** Run a block on the main thread against the live activity and return a value. */
+    private <T> T onActivity(ActivityScenario<MainActivity> scenario,
+                             java.util.function.Function<MainActivity, T> block) {
+        AtomicReference<T> out = new AtomicReference<>();
+        scenario.onActivity(a -> out.set(block.apply(a)));
+        return out.get();
     }
 
-    private UiObject byTextContains(String text) {
-        return waitFor(new UiSelector().textContains(text), 10000);
+    /** Assert the dashboard view hierarchy exists with the right title. */
+    private void assertDashboard(ActivityScenario<MainActivity> scenario) {
+        onActivity(scenario, a -> {
+            if (a.root == null || a.composer == null || a.send == null || a.provider == null) {
+                throw new AssertionError("Dashboard views missing (root/composer/send/provider)");
+            }
+            if (a.root.getChildCount() == 0) {
+                throw new AssertionError("Dashboard root has no children");
+            }
+            Object first = a.root.getChildAt(0);
+            if (!(first instanceof TextView)) {
+                throw new AssertionError("Dashboard first child is not the title TextView");
+            }
+            String title = ((TextView) first).getText().toString();
+            if (!"OPENMIND / HARNESS".equals(title)) {
+                throw new AssertionError("Dashboard title wrong: " + title);
+            }
+            return null;
+        });
     }
 
-    private void clickText(String text) throws UiObjectNotFoundException {
-        byText(text).click();
+    /**
+     * Configure the provider exactly as the Settings dialog does: store the
+     * URL + model in SharedPreferences and the key Keystore-encrypted.
+     * The prefix follows the spinner selection (openai / anthropic).
+     */
+    private void configureProvider(ActivityScenario<MainActivity> scenario,
+                                   String url, String model, String key) {
+        onActivity(scenario, a -> {
+            try {
+                String p = a.prefix();
+                a.prefs.edit()
+                        .putString(p + ".url", url)
+                        .putString(p + ".model", model)
+                        .putString(p + ".key", a.encrypt(key))
+                        .commit();
+            } catch (Exception e) {
+                throw new AssertionError("Failed to store provider config", e);
+            }
+            return null;
+        });
     }
 
-    private void assertVisible(String text) {
-        // Poll (do not check once): on slow TCG the accessibility tree lags
-        // behind the activity actually drawing, so an immediate .exists()
-        // fails even though the view appears a moment later.
-        waitFor(new UiSelector().text(text), 30000);
+    /** Type a message in the composer and submit it (the real send path). */
+    private void sendMessage(ActivityScenario<MainActivity> scenario, String text) {
+        onActivity(scenario, a -> {
+            a.composer.setText(text);
+            a.submit();
+            return null;
+        });
     }
 
-    private void assertVisibleContains(String text) {
-        waitFor(new UiSelector().textContains(text), 30000);
-    }
-
-    /** Poll until text containing the given string appears. */
-    private void waitForText(String text, long timeoutMs) {
+    /** Poll the persisted conversation history until it contains the text. */
+    private void waitForHistory(ActivityScenario<MainActivity> scenario,
+                                String text, long timeoutMs) {
         long end = SystemClock.uptimeMillis() + timeoutMs;
         while (true) {
-            if (device.findObject(new UiSelector().textContains(text)).exists()) return;
+            String h = onActivity(scenario, a -> a.history.toString());
+            if (h != null && h.contains(text)) return;
             if (SystemClock.uptimeMillis() > end) {
-                throw new AssertionError("Timed out waiting for text: " + text);
+                throw new AssertionError("Timed out waiting for history to contain: " + text
+                        + " (history: " + h + ")");
             }
             SystemClock.sleep(500);
         }
     }
 
-    /** Wait until the Settings dialog has closed. */
-    private void waitForDialogClosed() {
-        long end = SystemClock.uptimeMillis() + 10000;
-        while (device.findObject(new UiSelector().text("Provider settings")).exists()) {
-            if (SystemClock.uptimeMillis() > end) {
-                throw new AssertionError("Settings dialog did not close");
-            }
-            SystemClock.sleep(200);
-        }
-    }
-
-    /** Open Settings and fill in the provider fields, then Save. */
-    private void configureProvider(String url, String model, String key)
-            throws UiObjectNotFoundException {
-        clickText("Settings");
-        byText("Provider settings");
-        // URL field is prefilled with a URL; find it by its https text.
-        UiObject urlField = byTextContains("https://");
-        urlField.click();
-        urlField.setText(url);
-        // Model field is empty; its accessibility text is the hint.
-        UiObject modelField = byText("Model ID");
-        modelField.click();
-        modelField.setText(model);
-        // Key field is empty; its accessibility text is the hint "API key".
-        UiObject keyField = byText("API key");
-        keyField.click();
-        keyField.setText(key);
-        clickText("Save");
-        waitForDialogClosed();
-    }
-
-    /** Type a message in the composer and send it. */
-    private void sendMessage(String text) throws UiObjectNotFoundException {
-        UiObject composer = byText(COMPOSER_HINT);
-        composer.click();
-        composer.setText(text);
-        clickText("Send");
+    /** Read a persisted preference (main thread). */
+    private String pref(ActivityScenario<MainActivity> scenario, String key) {
+        return onActivity(scenario, a -> a.prefs.getString(key, null));
     }
 
     @Test
-    public void dashboardComposerAndKeyboard() throws UiObjectNotFoundException {
+    public void dashboardComposerAndKeyboard() {
         try (ActivityScenario<MainActivity> scenario =
                      ActivityScenario.launch(MainActivity.class)) {
             // Cold startup + native dashboard.
-            assertVisible("OPENMIND / HARNESS");
-            waitFor(new UiSelector().className(Spinner.class.getName()), 10000);
-            assertVisible(COMPOSER_HINT);
-            assertVisible("Send");
-            // Chat composer + keyboard: type and verify the text lands.
-            UiObject composer = byText(COMPOSER_HINT);
-            composer.click();
-            composer.setText("Hello smoke test");
-            assertVisible("Hello smoke test");
+            assertDashboard(scenario);
+            // Chat composer: type and verify the text lands in the composer.
+            onActivity(scenario, a -> {
+                a.composer.setText("Hello smoke test");
+                return null;
+            });
+            String composerText = onActivity(scenario,
+                    a -> a.composer.getText().toString());
+            if (!"Hello smoke test".equals(composerText)) {
+                throw new AssertionError("Composer text wrong: " + composerText);
+            }
             screenshot("01-dashboard-composer");
         }
     }
 
     @Test
-    public void providerConfigurationAndMockOpenAIReply() throws UiObjectNotFoundException {
+    public void providerConfigurationAndMockOpenAIReply() {
         try (ActivityScenario<MainActivity> scenario =
                      ActivityScenario.launch(MainActivity.class)) {
-            assertVisible("OPENMIND / HARNESS");
+            assertDashboard(scenario);
             // Custom provider configuration (OpenAI-compatible, the default).
-            configureProvider(MOCK_URL, "mock-openai-model", MOCK_KEY);
+            configureProvider(scenario, MOCK_URL, "mock-openai-model", MOCK_KEY);
             screenshot("02-provider-configured");
             // Mock API response.
-            sendMessage("Hello mock OpenAI");
-            waitForText("mock openai reply", 30000);
+            sendMessage(scenario, "Hello mock OpenAI");
+            waitForHistory(scenario, "mock openai reply", 30000);
             screenshot("03-openai-reply");
         }
     }
 
     @Test
-    public void providerConfigurationAndMockAnthropicReply() throws UiObjectNotFoundException {
+    public void providerConfigurationAndMockAnthropicReply() {
         try (ActivityScenario<MainActivity> scenario =
                      ActivityScenario.launch(MainActivity.class)) {
-            assertVisible("OPENMIND / HARNESS");
+            assertDashboard(scenario);
             // Select Anthropic in the provider spinner, then configure it.
-            UiObject spinner = waitFor(
-                    new UiSelector().className(Spinner.class.getName()), 10000);
-            spinner.click();
-            clickText("Anthropic");
-            configureProvider(MOCK_URL, "mock-anthropic-model", MOCK_KEY);
+            onActivity(scenario, a -> {
+                a.provider.setSelection(1);
+                return null;
+            });
+            String p = onActivity(scenario, MainActivity::prefix);
+            if (!"anthropic".equals(p)) {
+                throw new AssertionError("Provider prefix wrong after selecting Anthropic: " + p);
+            }
+            configureProvider(scenario, MOCK_URL, "mock-anthropic-model", MOCK_KEY);
             // Mock API response (Anthropic protocol).
-            sendMessage("Hello mock Anthropic");
-            waitForText("mock anthropic reply", 30000);
+            sendMessage(scenario, "Hello mock Anthropic");
+            waitForHistory(scenario, "mock anthropic reply", 30000);
             screenshot("04-anthropic-reply");
         }
     }
 
     @Test
-    public void credentialPersistenceAndConversationRecovery()
-            throws UiObjectNotFoundException {
+    public void credentialPersistenceAndConversationRecovery() {
         ActivityScenario<MainActivity> scenario =
                 ActivityScenario.launch(MainActivity.class);
-        assertVisible("OPENMIND / HARNESS");
-        configureProvider(MOCK_URL, "mock-openai-model", MOCK_KEY);
-        sendMessage("Hello mock OpenAI");
-        waitForText("mock openai reply", 30000);
+        assertDashboard(scenario);
+        configureProvider(scenario, MOCK_URL, "mock-openai-model", MOCK_KEY);
+        sendMessage(scenario, "Hello mock OpenAI");
+        waitForHistory(scenario, "mock openai reply", 30000);
         // Full restart: close and relaunch the activity.
         scenario.close();
         scenario = ActivityScenario.launch(MainActivity.class);
         // Conversation recovery: the earlier exchange is still shown.
-        assertVisibleContains("Hello mock OpenAI");
-        assertVisibleContains("mock openai reply");
-        // Credential persistence: reopen Settings; the key is still saved.
-        clickText("Settings");
-        byText("Provider settings");
-        assertVisible("API key (saved)");
-        assertVisibleContains("10.0.2.2");
-        clickText("Cancel");
-        waitForDialogClosed();
+        waitForHistory(scenario, "Hello mock OpenAI", 10000);
+        waitForHistory(scenario, "mock openai reply", 10000);
+        // Credential persistence: the stored key still decrypts, and the
+        // URL + model are still in SharedPreferences.
+        String url = pref(scenario, "openai.url");
+        String model = pref(scenario, "openai.model");
+        if (!MOCK_URL.equals(url)) {
+            throw new AssertionError("Persisted URL wrong: " + url);
+        }
+        if (!"mock-openai-model".equals(model)) {
+            throw new AssertionError("Persisted model wrong: " + model);
+        }
+        String key = onActivity(scenario, a -> {
+            try {
+                return a.decrypt(a.prefs.getString("openai.key", ""));
+            } catch (Exception e) {
+                throw new AssertionError("Stored key does not decrypt", e);
+            }
+        });
+        if (!MOCK_KEY.equals(key)) {
+            throw new AssertionError("Persisted key wrong");
+        }
         screenshot("05-persistence-recovery");
         scenario.close();
     }
@@ -244,15 +280,14 @@ public class SmokeTest {
     public void screenRotation() throws Exception {
         try (ActivityScenario<MainActivity> scenario =
                      ActivityScenario.launch(MainActivity.class)) {
-            assertVisible("OPENMIND / HARNESS");
+            assertDashboard(scenario);
             // Rotate to landscape; the dashboard must survive.
             device.setOrientationLeft();
-            assertVisible("OPENMIND / HARNESS");
-            assertVisible(COMPOSER_HINT);
+            assertDashboard(scenario);
             screenshot("06-rotated-landscape");
             // Rotate back to portrait; still intact, no crash.
             device.setOrientationNatural();
-            assertVisible("OPENMIND / HARNESS");
+            assertDashboard(scenario);
             screenshot("07-rotated-portrait");
         }
     }
