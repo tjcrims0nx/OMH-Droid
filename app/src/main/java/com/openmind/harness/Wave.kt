@@ -10,6 +10,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Path
@@ -25,9 +26,12 @@ import kotlin.math.sin
  * with linear easing; every component is periodic in the phase, so the
  * loop restarts without a visible jump. Compose's infinite transition
  * drives it at the display refresh rate.
+ *
+ * [onPhase] reports the current phase (0..2*PI) after each frame, so
+ * tests can verify the 12-second loop. Nothing in the UI reads it.
  */
 @Composable
-fun PurpleWave(modifier: Modifier = Modifier) {
+fun PurpleWave(modifier: Modifier = Modifier, onPhase: (Float) -> Unit = {}) {
     val transition = rememberInfiniteTransition(label = "wave")
     val phase by transition.animateFloat(
         initialValue = 0f,
@@ -38,6 +42,7 @@ fun PurpleWave(modifier: Modifier = Modifier) {
         ),
         label = "wavePhase"
     )
+    SideEffect { onPhase(phase) }
     Canvas(modifier = modifier.fillMaxWidth().height(110.dp)) {
         val w = size.width
         val h = size.height

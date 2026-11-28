@@ -12,6 +12,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.focus.FocusRequester
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -61,6 +62,13 @@ class MainActivity : ComponentActivity() {
 
     /** Sidebar open (inline pane on tablet, slide-over drawer on phone). */
     var sidebarOpen by mutableStateOf(false)
+
+    /** Current wave phase (0..2*PI), reported by the wave composable.
+     * Used by tests to verify the 12-second loop. */
+    var wavePhase by mutableStateOf(0f)
+
+    /** Focus handle for the composer TextField (keyboard test). */
+    val composerFocusRequester = FocusRequester()
 
     @Volatile var active: HttpURLConnection? = null
     @Volatile var closed = false

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -57,9 +58,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -138,7 +141,7 @@ fun OmhApp(activity: MainActivity) {
 fun ChatScreen(activity: MainActivity, modifier: Modifier = Modifier) {
     Column(modifier = modifier.fillMaxSize().background(OmhBackground)) {
         TopBar(activity = activity)
-        PurpleWave(modifier = Modifier.fillMaxWidth())
+        PurpleWave(modifier = Modifier.fillMaxWidth(), onPhase = { activity.wavePhase = it })
         val listState = rememberLazyListState()
         LaunchedEffect(activity.messages.size) {
             if (activity.messages.isNotEmpty()) {
@@ -247,6 +250,7 @@ fun EmptyState(activity: MainActivity, modifier: Modifier = Modifier) {
                 text = "How can OpenMind Harness help today?",
                 color = OmhText,
                 fontSize = 28.sp,
+                fontWeight = FontWeight.Bold,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -301,7 +305,16 @@ fun SuggestionCard(title: String, icon: ImageVector, modifier: Modifier = Modifi
         modifier = modifier.border(1.dp, OmhBorder, RoundedCornerShape(16.dp)).clickable(onClick = onClick)
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
-            Icon(icon, contentDescription = null, tint = OmhAccent, modifier = Modifier.size(28.dp))
+            // Icon chip: purple-tinted rounded square (reference layout).
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = OmhSurfaceVariant,
+                modifier = Modifier.size(44.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                    Icon(icon, contentDescription = null, tint = OmhAccent, modifier = Modifier.size(24.dp))
+                }
+            }
             Text(title, color = OmhText, fontSize = 15.sp, modifier = Modifier.padding(top = 12.dp))
             Row(modifier = Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.End) {
                 Icon(Icons.Default.ArrowForward, contentDescription = null, tint = OmhMuted, modifier = Modifier.size(18.dp))
@@ -348,7 +361,9 @@ fun FloatingComposer(activity: MainActivity, modifier: Modifier = Modifier) {
         color = OmhSurface,
         tonalElevation = 8.dp,
         shadowElevation = 8.dp,
-        modifier = modifier.fillMaxWidth().border(1.dp, OmhBorder, RoundedCornerShape(28.dp))
+        modifier = modifier.fillMaxWidth()
+            .border(1.dp, OmhBorder, RoundedCornerShape(28.dp))
+            .imePadding()
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -358,7 +373,7 @@ fun FloatingComposer(activity: MainActivity, modifier: Modifier = Modifier) {
                 value = activity.composerText,
                 onValueChange = { activity.composerText = it },
                 placeholder = { Text("Message OpenMind Harness…", color = OmhMuted) },
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).focusRequester(activity.composerFocusRequester),
                 colors = TextFieldDefaults.colors(
                     focusedContainerColor = Color.Transparent,
                     unfocusedContainerColor = Color.Transparent,
@@ -376,8 +391,13 @@ fun FloatingComposer(activity: MainActivity, modifier: Modifier = Modifier) {
                 keyboardActions = KeyboardActions(onSend = { activity.submit() }),
                 maxLines = 4
             )
-            IconButton(onClick = { activity.submit() }, enabled = !activity.sending) {
-                Icon(Icons.Default.Send, contentDescription = "Send", tint = OmhAccent)
+            // Filled purple send button (reference layout).
+            IconButton(
+                onClick = { activity.submit() },
+                enabled = !activity.sending,
+                modifier = Modifier.size(48.dp).background(OmhAccent, RoundedCornerShape(14.dp))
+            ) {
+                Icon(Icons.Default.Send, contentDescription = "Send", tint = OmhBackground, modifier = Modifier.size(22.dp))
             }
         }
     }

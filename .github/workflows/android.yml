@@ -77,10 +77,27 @@ jobs:
             # gateway (which refused connections even with the server alive).
             adb reverse tcp:18080 tcp:18080 || true
             curl -sf http://127.0.0.1:18080/v1/models && echo "mock server alive before tests" || echo "MOCK SERVER NOT ALIVE before tests"
+            # Migration test setup: build the old v0.1.0-alpha.1 APK from
+            # source (same runner, so the same debug keystore/signature as
+            # the new build), install it, and seed it with genuine
+            # old-format data. The test run below installs the new build
+            # over it (data preserved) and MigrationTest verifies it
+            # survived the upgrade.
+            git fetch origin main --depth 100
+            git worktree add ./old-app ee44ac3
+            gradle -p old-app :app:assembleDebug
+            adb install old-app/app/build/outputs/apk/debug/app-debug.apk
+            gradle :app:assembleDebugAndroidTest
+            adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+            adb shell am instrument -w -e class com.openmind.harness.MigrationSeedTest com.openmind.harness.test/androidx.test.runner.AndroidJUnitRunner
+            git worktree remove --force ./old-app
             # Run the tests, but keep going to collect diagnostics even if they fail.
             # Use a flag FILE (not a shell variable): the runner executes each
             # script line as a separate `sh -c`, so variables do not persist.
-            gradle :app:connectedDebugAndroidTest || touch test-failed.flag
+            # Exclude MigrationSeedTest from the suite run (it already ran
+            # against the old app above; re-running it here would re-seed
+            # data after the upgrade and mask a real migration failure).
+            gradle :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.notClass=com.openmind.harness.MigrationSeedTest || touch test-failed.flag
             curl -sf http://127.0.0.1:18080/v1/models && echo "mock server alive after tests" || echo "MOCK SERVER NOT ALIVE after tests"
             adb logcat -d > logcat-raw.txt || true
             sed 's/omh-test-mock-key/[REDACTED]/g' logcat-raw.txt > logcat.txt
@@ -142,10 +159,27 @@ jobs:
             # gateway (which refused connections even with the server alive).
             adb reverse tcp:18080 tcp:18080 || true
             curl -sf http://127.0.0.1:18080/v1/models && echo "mock server alive before tests" || echo "MOCK SERVER NOT ALIVE before tests"
+            # Migration test setup: build the old v0.1.0-alpha.1 APK from
+            # source (same runner, so the same debug keystore/signature as
+            # the new build), install it, and seed it with genuine
+            # old-format data. The test run below installs the new build
+            # over it (data preserved) and MigrationTest verifies it
+            # survived the upgrade.
+            git fetch origin main --depth 100
+            git worktree add ./old-app ee44ac3
+            gradle -p old-app :app:assembleDebug
+            adb install old-app/app/build/outputs/apk/debug/app-debug.apk
+            gradle :app:assembleDebugAndroidTest
+            adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+            adb shell am instrument -w -e class com.openmind.harness.MigrationSeedTest com.openmind.harness.test/androidx.test.runner.AndroidJUnitRunner
+            git worktree remove --force ./old-app
             # Run the tests, but keep going to collect diagnostics even if they fail.
             # Use a flag FILE (not a shell variable): the runner executes each
             # script line as a separate `sh -c`, so variables do not persist.
-            gradle :app:connectedDebugAndroidTest || touch test-failed.flag
+            # Exclude MigrationSeedTest from the suite run (it already ran
+            # against the old app above; re-running it here would re-seed
+            # data after the upgrade and mask a real migration failure).
+            gradle :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.notClass=com.openmind.harness.MigrationSeedTest || touch test-failed.flag
             curl -sf http://127.0.0.1:18080/v1/models && echo "mock server alive after tests" || echo "MOCK SERVER NOT ALIVE after tests"
             adb logcat -d > logcat-raw.txt || true
             sed 's/omh-test-mock-key/[REDACTED]/g' logcat-raw.txt > logcat.txt
