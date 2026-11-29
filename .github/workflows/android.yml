@@ -39,6 +39,7 @@ jobs:
   phone:
     needs: build
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -93,7 +94,7 @@ jobs:
             adb install old-app/app/build/outputs/apk/debug/app-debug.apk
             gradle :app:assembleDebugAndroidTest
             adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-            adb shell am instrument -w -e class com.openmind.harness.MigrationSeedTest com.openmind.harness.test/androidx.test.runner.AndroidJUnitRunner
+            timeout 300 adb shell am instrument -w -e class com.openmind.harness.MigrationSeedTest com.openmind.harness.test/androidx.test.runner.AndroidJUnitRunner
             git worktree remove --force ./old-app
             # Run the tests, but keep going to collect diagnostics even if they fail.
             # Use a flag FILE (not a shell variable): the runner executes each
@@ -125,6 +126,7 @@ jobs:
   tablet:
     needs: build
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -179,7 +181,7 @@ jobs:
             adb install old-app/app/build/outputs/apk/debug/app-debug.apk
             gradle :app:assembleDebugAndroidTest
             adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-            adb shell am instrument -w -e class com.openmind.harness.MigrationSeedTest com.openmind.harness.test/androidx.test.runner.AndroidJUnitRunner
+            timeout 300 adb shell am instrument -w -e class com.openmind.harness.MigrationSeedTest com.openmind.harness.test/androidx.test.runner.AndroidJUnitRunner
             git worktree remove --force ./old-app
             # Run the tests, but keep going to collect diagnostics even if they fail.
             # Use a flag FILE (not a shell variable): the runner executes each
