@@ -65,11 +65,21 @@ public class SmokeTest {
 
     private UiDevice device;
 
+    @Rule
+    public org.junit.rules.TestName testName = new org.junit.rules.TestName();
+
     @Before
     public void setUp() {
         device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation());
         Context ctx = InstrumentationRegistry.getInstrumentation().getTargetContext();
-        ctx.getSharedPreferences("omh", Context.MODE_PRIVATE).edit().clear().commit();
+        // Do NOT clear prefs for the migration test: it verifies data seeded
+        // by SeedTest against the old APK before the upgrade. Clearing here
+        // would wipe the seeded URL/model/key/history before the test reads
+        // them, making the migration check read nulls (the run 46257688986
+        // tablet failure: "Migrated URL wrong ... null").
+        if (!"migrationFromV010Alpha1".equals(testName.getMethodName())) {
+            ctx.getSharedPreferences("omh", Context.MODE_PRIVATE).edit().clear().commit();
+        }
     }
 
     /** Save a screenshot and upload it to the mock server on the host. */
@@ -423,40 +433,59 @@ public class SmokeTest {
     @Test
     public void waveAnimationLoopsSeamlesslyOver12Seconds() {
         // The wave phase advances 0 -> 2*PI over exactly 12s, then restarts.
-        // Sample the phase at t=0, t=6s and t=12s: at 6s it must be ~PI away
-        // (half a loop, proving the period is 12s and not 6s), at 12s it must
-        // be back near the start (a full loop, proving it restarts seamlessly).
-        // Screenshots at t=0 and t=12s are kept for visual comparison.
+        // The phase is driven by wall-clock elapsed time, so the expected
+        // advance is computed from the ACTUAL elapsed wall-clock time
+        // between readings, not the nominal 6s/12s sleeps: on the TCG
+        // emulator the sleeps, the screenshots and the onActivity calls
+        // take far longer than their nominal duration (run 46257688986:
+        // the 6s sleep plus overhead was ~10.4s of real time, so the phase
+        // had correctly advanced ~5.46 rad, not PI). Sampling the phase
+        // at t=0, t=6s and t=12s proves the period is 12s (the advance
+        // rate is 2*PI per 12s) and that it restarts seamlessly (no jump
+        // at the loop point). Screenshots at t=0 and t=12s are kept for
+        // visual comparison.
         try (ActivityScenario<MainActivity> scenario =
                      ActivityScenario.launch(MainActivity.class)) {
             assertDashboard(scenario);
             onActivity(scenario, a -> { a.setWaveAnimated(true); return null; });
+            long t0 = SystemClock.uptimeMillis();
             float phase0 = onActivity(scenario, a -> a.getWavePhase());
             screenshot("09-wave-t0");
             SystemClock.sleep(6000);
+            long t6 = SystemClock.uptimeMillis();
             float phase6 = onActivity(scenario, a -> a.getWavePhase());
             SystemClock.sleep(6000);
+            long t12 = SystemClock.uptimeMillis();
             float phase12 = onActivity(scenario, a -> a.getWavePhase());
             screenshot("10-wave-t12");
             double twoPi = 2 * Math.PI;
-            double d6 = angularDistance(phase6, phase0, twoPi);
-            double d12 = angularDistance(phase12, phase0, twoPi);
+            // Forward (signed) advance, not shortest distance: the advance
+            // can exceed PI when the real elapsed time exceeds 6s, in which
+            // case the shortest distance on the circle is 2*PI minus the
+            // advance and would fail the check even though the wave is right.
+            double adv6 = forwardAdvance(phase6, phase0, twoPi);
+            double adv12 = forwardAdvance(phase12, phase0, twoPi);
+            // Expected advance from the ACTUAL elapsed wall-clock time.
+            double expected6 = ((t6 - t0) / 12000.0) * twoPi % twoPi;
+            double expected12 = ((t12 - t0) / 12000.0) * twoPi % twoPi;
             // Tolerance for TCG timing jitter (~1.9s of phase drift).
-            if (Math.abs(d6 - Math.PI) > 1.0) {
-                throw new AssertionError("Wave phase at 6s wrong: expected ~PI from start, got distance " + d6
+            if (Math.abs(adv6 - expected6) > 1.0) {
+                throw new AssertionError("Wave phase advance wrong: expected " + expected6
+                        + " over " + (t6 - t0) + "ms, got " + adv6
                         + " (phase0=" + phase0 + " phase6=" + phase6 + ")");
             }
-            if (d12 > 1.0) {
-                throw new AssertionError("Wave phase did not loop after 12s: distance from start " + d12
+            if (Math.abs(adv12 - expected12) > 1.0) {
+                throw new AssertionError("Wave phase did not loop after 12s: expected advance "
+                        + expected12 + " over " + (t12 - t0) + "ms, got " + adv12
                         + " (phase0=" + phase0 + " phase12=" + phase12 + ")");
             }
         }
     }
 
-    /** Shortest angular distance between two phases on a circle of circumference period. */
-    private double angularDistance(double a, double b, double period) {
-        double d = Math.abs(a - b) % period;
-        return d > period / 2 ? period - d : d;
+    /** Forward phase advance from b to a on a circle of circumference period, in [0, period). */
+    private double forwardAdvance(double a, double b, double period) {
+        double d = (a - b) % period;
+        return d < 0 ? d + period : d;
     }
 
     @Test
