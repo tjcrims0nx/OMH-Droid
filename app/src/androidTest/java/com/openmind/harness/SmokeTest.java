@@ -406,6 +406,26 @@ public class SmokeTest {
         throw new AssertionError("Wave phase did not start advancing within " + timeoutMs + "ms");
     }
 
+    /**
+     * Read the wave phase together with the wall-clock time it was read at.
+     * Both values are captured on the main thread in a single block, so the
+     * timestamp matches the phase reading exactly. Recording the timestamp
+     * on the instrumentation thread before (or after) onActivity is wrong
+     * on TCG: onActivity can take seconds to execute (main thread busy),
+     * and the phase keeps advancing meanwhile, inflating the measured
+     * advance (run 46303410232: a uniform +2.7-2.9 rad overshoot on both
+     * devices, ~5.2-5.5s of extra phase time, because t6/t12 were captured
+     * before the read). Returns {Float.floatToIntBits(phase), uptimeMillis}.
+     */
+    private long[] phaseAndTime(ActivityScenario<MainActivity> scenario) {
+        return onActivity(scenario, a -> {
+            long[] out = new long[2];
+            out[0] = Float.floatToIntBits(a.getWavePhase());
+            out[1] = SystemClock.uptimeMillis();
+            return out;
+        });
+    }
+
     @Test
     public void waveAnimationFrameRate() {
         // Animation performance. The phase is driven by wall-clock time,
@@ -499,14 +519,22 @@ public class SmokeTest {
             // Wait for the wave to actually start (see waitForWaveRunning):
             // reading phase0 before the first frame returns a stale value
             // and makes every advance meaningless (run 46268085191).
-            float phase0 = waitForWaveRunning(scenario, 30000);
-            long t0 = SystemClock.uptimeMillis();
+            waitForWaveRunning(scenario, 30000);
+            // Baseline phase + timestamp captured TOGETHER on the main
+            // thread (see phaseAndTime): capturing the timestamp before
+            // the onActivity read inflates the measured advance by the
+            // read latency (run 46303410232: +2.7-2.9 rad on both devices).
+            long[] p0 = phaseAndTime(scenario);
+            float phase0 = Float.intBitsToFloat((int) p0[0]);
+            long t0 = p0[1];
             SystemClock.sleep(6000);
-            long t6 = SystemClock.uptimeMillis();
-            float phase6 = onActivity(scenario, a -> a.getWavePhase());
+            long[] p6 = phaseAndTime(scenario);
+            float phase6 = Float.intBitsToFloat((int) p6[0]);
+            long t6 = p6[1];
             SystemClock.sleep(6000);
-            long t12 = SystemClock.uptimeMillis();
-            float phase12 = onActivity(scenario, a -> a.getWavePhase());
+            long[] p12 = phaseAndTime(scenario);
+            float phase12 = Float.intBitsToFloat((int) p12[0]);
+            long t12 = p12[1];
             screenshot("10-wave-t12");
             double twoPi = 2 * Math.PI;
             // Forward (signed) advance, not shortest distance: the advance
