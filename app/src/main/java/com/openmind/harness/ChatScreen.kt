@@ -141,7 +141,11 @@ fun OmhApp(activity: MainActivity) {
 fun ChatScreen(activity: MainActivity, modifier: Modifier = Modifier) {
     Column(modifier = modifier.fillMaxSize().background(OmhBackground)) {
         TopBar(activity = activity)
-        PurpleWave(modifier = Modifier.fillMaxWidth(), onPhase = { activity.wavePhase = it })
+        PurpleWave(
+            modifier = Modifier.fillMaxWidth(),
+            animated = activity.waveAnimated,
+            onPhase = { activity.wavePhase = it }
+        )
         val listState = rememberLazyListState()
         LaunchedEffect(activity.messages.size) {
             if (activity.messages.isNotEmpty()) {

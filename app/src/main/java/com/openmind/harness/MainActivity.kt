@@ -67,6 +67,12 @@ class MainActivity : ComponentActivity() {
      * Used by tests to verify the 12-second loop. */
     var wavePhase by mutableStateOf(0f)
 
+    /** Whether the wave animates. True in normal use. Tests disable it
+     * except in the wave tests: a continuously animating wave prevents
+     * the UI from ever idling and saturates the TCG emulator, which
+     * makes the rest of the suite extremely slow. */
+    var waveAnimated by mutableStateOf(true)
+
     /** Focus handle for the composer TextField (keyboard test). */
     val composerFocusRequester = FocusRequester()
 

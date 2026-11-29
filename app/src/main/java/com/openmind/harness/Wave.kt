@@ -1,17 +1,16 @@
 package com.openmind.harness
 
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
+import android.os.SystemClock
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -22,35 +21,44 @@ import kotlin.math.sin
 
 /**
  * Animated purple wave, matching the iOS interface: a glowing sine wave
- * with a 12-second seamless loop. The phase advances 0 -> 2*PI over 12s
- * with linear easing; every component is periodic in the phase, so the
- * loop restarts without a visible jump. Compose's infinite transition
- * drives it at the display refresh rate.
+ * with a 12-second seamless loop. The phase advances 0 -> 2*PI over 12s;
+ * every component is periodic in the phase, so the loop restarts without
+ * a visible jump.
  *
- * [onPhase] reports the current phase (0..2*PI) after each frame, so
- * tests can verify the 12-second loop. Nothing in the UI reads it.
+ * The phase is driven by WALL-CLOCK elapsed time, not by the animation
+ * frame clock: on the TCG software emulator frames arrive at 2-6 FPS
+ * and a frame-driven InfiniteTransition advances slower than real time,
+ * so a 12s wall-clock wait only advanced the phase ~4.4 rad. Computing
+ * the phase from elapsed real time keeps the 12s loop exact regardless
+ * of frame rate. [onPhase] reports the current phase (0..2*PI) after
+ * each frame, so tests can verify the 12-second loop. Nothing in the UI
+ * reads it.
  *
- * Phase reporting uses LaunchedEffect(phase), not SideEffect: the phase
- * is only read inside the Canvas draw scope (which subscribes for
- * redraw, not recomposition), so a SideEffect never re-ran and the
- * reported phase stayed at its initial 0.0 even while the wave drew.
- * LaunchedEffect keyed on the phase re-runs on every phase change.
- * Draw cost is kept low for the TCG software emulator (48 steps, a
- * narrower glow) so the animation does not saturate the emulator CPU.
+ * [animated] pauses the phase updates (static wave) so non-wave tests
+ * run fast: a continuously animating wave prevents the UI from ever
+ * idling and saturates the TCG emulator. The app defaults it on; tests
+ * turn it off except in the wave tests. Draw cost is kept low for TCG
+ * (48 steps, a narrower glow).
  */
 @Composable
-fun PurpleWave(modifier: Modifier = Modifier, onPhase: (Float) -> Unit = {}) {
-    val transition = rememberInfiniteTransition(label = "wave")
-    val phase by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = (2f * PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 12000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "wavePhase"
-    )
-    LaunchedEffect(phase) { onPhase(phase) }
+fun PurpleWave(
+    modifier: Modifier = Modifier,
+    animated: Boolean = true,
+    onPhase: (Float) -> Unit = {}
+) {
+    var phase by remember { mutableStateOf(0f) }
+    LaunchedEffect(animated) {
+        if (!animated) return@LaunchedEffect
+        val start = SystemClock.uptimeMillis()
+        while (true) {
+            withFrameNanos {
+                val elapsed = (SystemClock.uptimeMillis() - start) % 12000L
+                val p = (elapsed / 12000f) * 2f * PI.toFloat()
+                phase = p
+                onPhase(p)
+            }
+        }
+    }
     Canvas(modifier = modifier.fillMaxWidth().height(110.dp)) {
         val w = size.width
         val h = size.height
