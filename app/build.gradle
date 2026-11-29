@@ -43,4 +43,12 @@ dependencies {
     androidTestImplementation 'androidx.test:runner:1.6.2'
     androidTestImplementation 'androidx.test:rules:1.6.1'
     androidTestImplementation 'androidx.test.uiautomator:uiautomator:2.3.0'
+    // The test runner instantiates the Application through the androidx
+    // AppComponentFactory, which is a Kotlin class and needs
+    // kotlin.jvm.internal.Intrinsics. When the seed test runs against the
+    // old Java-only v0.1.0-alpha.1 app (no kotlin-stdlib in either APK),
+    // the runner crashed with NoClassDefFoundError: Intrinsics before
+    // emitting any output, and `am instrument -w` waited forever. This
+    // puts kotlin-stdlib in the test APK so the factory can load.
+    androidTestImplementation 'org.jetbrains.kotlin:kotlin-stdlib:2.0.21'
 }
