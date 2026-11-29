@@ -86,6 +86,15 @@ jobs:
             # survived the upgrade.
             git fetch origin main --depth 100
             git worktree add ./old-app ee44ac3
+            # The old Java-only app lacks kotlin-stdlib, but the test
+            # runner needs kotlin.jvm.internal.Intrinsics to instantiate
+            # the Application via the Kotlin AppComponentFactory. AGP
+            # excludes kotlin-stdlib from the test APK (the new app
+            # already has it), so put it in the seed copy of the old app
+            # instead. This edits only the worktree copy; the ee44ac3
+            # commit is untouched, and the library does not change the
+            # app's behavior or stored data.
+            printf '\ndependencies {\n    implementation "org.jetbrains.kotlin:kotlin-stdlib:2.0.21"\n}\n' >> old-app/app/build.gradle
             gradle -p old-app :app:assembleDebug
             # Wait for the package manager service: the emulator reports
             # "booted" before system services are ready, and installing
@@ -184,6 +193,15 @@ jobs:
             # survived the upgrade.
             git fetch origin main --depth 100
             git worktree add ./old-app ee44ac3
+            # The old Java-only app lacks kotlin-stdlib, but the test
+            # runner needs kotlin.jvm.internal.Intrinsics to instantiate
+            # the Application via the Kotlin AppComponentFactory. AGP
+            # excludes kotlin-stdlib from the test APK (the new app
+            # already has it), so put it in the seed copy of the old app
+            # instead. This edits only the worktree copy; the ee44ac3
+            # commit is untouched, and the library does not change the
+            # app's behavior or stored data.
+            printf '\ndependencies {\n    implementation "org.jetbrains.kotlin:kotlin-stdlib:2.0.21"\n}\n' >> old-app/app/build.gradle
             gradle -p old-app :app:assembleDebug
             # Wait for the package manager service: the emulator reports
             # "booted" before system services are ready, and installing
