@@ -94,7 +94,7 @@ jobs:
             # instead. This edits only the worktree copy; the ee44ac3
             # commit is untouched, and the library does not change the
             # app's behavior or stored data.
-            printf '\ndependencies {\n    implementation "org.jetbrains.kotlin:kotlin-stdlib:2.0.21"\n}\n' >> old-app/app/build.gradle
+            printf '\ndependencies {\n    implementation "org.jetbrains.kotlin:kotlin-stdlib:2.0.21"\n    implementation "androidx.tracing:trace:1.2.0"\n    implementation "androidx.annotation:annotation:1.8.2"\n}\n' >> old-app/app/build.gradle
             gradle -p old-app :app:assembleDebug
             # Wait for the package manager service: the emulator reports
             # "booted" before system services are ready, and installing
@@ -201,7 +201,7 @@ jobs:
             # instead. This edits only the worktree copy; the ee44ac3
             # commit is untouched, and the library does not change the
             # app's behavior or stored data.
-            printf '\ndependencies {\n    implementation "org.jetbrains.kotlin:kotlin-stdlib:2.0.21"\n}\n' >> old-app/app/build.gradle
+            printf '\ndependencies {\n    implementation "org.jetbrains.kotlin:kotlin-stdlib:2.0.21"\n    implementation "androidx.tracing:trace:1.2.0"\n    implementation "androidx.annotation:annotation:1.8.2"\n}\n' >> old-app/app/build.gradle
             gradle -p old-app :app:assembleDebug
             # Wait for the package manager service: the emulator reports
             # "booted" before system services are ready, and installing
