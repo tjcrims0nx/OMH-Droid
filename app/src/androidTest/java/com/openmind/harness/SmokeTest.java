@@ -377,7 +377,7 @@ public class SmokeTest {
         try (ActivityScenario<MainActivity> scenario =
                      ActivityScenario.launch(MainActivity.class)) {
             assertDashboard(scenario);
-            onActivity(scenario, a -> a.setWaveAnimated(true));
+            onActivity(scenario, a -> { a.setWaveAnimated(true); return null; });
             SystemClock.sleep(1000);
             float phase0 = onActivity(scenario, a -> a.getWavePhase());
             double fps = measureFps(scenario, 5000);
@@ -430,7 +430,7 @@ public class SmokeTest {
         try (ActivityScenario<MainActivity> scenario =
                      ActivityScenario.launch(MainActivity.class)) {
             assertDashboard(scenario);
-            onActivity(scenario, a -> a.setWaveAnimated(true));
+            onActivity(scenario, a -> { a.setWaveAnimated(true); return null; });
             float phase0 = onActivity(scenario, a -> a.getWavePhase());
             screenshot("09-wave-t0");
             SystemClock.sleep(6000);
