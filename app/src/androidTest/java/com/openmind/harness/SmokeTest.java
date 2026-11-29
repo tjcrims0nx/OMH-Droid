@@ -13,9 +13,11 @@ import androidx.test.platform.app.InstrumentationRegistry;
 import androidx.test.uiautomator.UiDevice;
 
 import org.junit.Before;
+import org.junit.FixMethodOrder;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.junit.runners.MethodSorters;
 
 import java.io.File;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -54,6 +56,7 @@ import java.util.concurrent.atomic.AtomicReference;
  * The app allows plain HTTP to 10.0.2.2/localhost in debug builds only.
  */
 @RunWith(AndroidJUnit4.class)
+@FixMethodOrder(MethodSorters.NAME_ASCENDING)
 public class SmokeTest {
 
     private static final String MOCK_URL = "http://localhost:18080";
@@ -78,7 +81,12 @@ public class SmokeTest {
         // would wipe the seeded URL/model/key/history before the test reads
         // them, making the migration check read nulls (the run 46257688986
         // tablet failure: "Migrated URL wrong ... null").
-        if (!"migrationFromV010Alpha1".equals(testName.getMethodName())) {
+        // The migration test is named to sort FIRST under NAME_ASCENDING
+        // (see the class annotation): any earlier test that configures a
+        // provider would overwrite the seeded model (run 46268085191:
+        // "Migrated model wrong ... mock-openai-model"), so it must run
+        // before every test that writes prefs.
+        if (!"aMigrationFromV010Alpha1".equals(testName.getMethodName())) {
             ctx.getSharedPreferences("omh", Context.MODE_PRIVATE).edit().clear().commit();
         }
     }
@@ -341,7 +349,9 @@ public class SmokeTest {
     }
 
     @Test
-    public void migrationFromV010Alpha1() {
+    public void aMigrationFromV010Alpha1() {
+        // Named to sort FIRST under NAME_ASCENDING: it must run before any
+        // test that configures a provider, or the seeded model is overwritten.
         // Verifies data seeded by tests/seed-old-app/SeedTest (run against the old
         // v0.1.0-alpha.1 APK before the new build was installed over it)
         // survived the upgrade: same prefs keys, same Keystore alias,
@@ -374,6 +384,28 @@ public class SmokeTest {
         }
     }
 
+    /**
+     * Wait until the wave phase is actually advancing and return its current
+     * value. After setWaveAnimated(true) the LaunchedEffect restarts and the
+     * phase only updates on frames; on TCG a frame can take seconds, so a
+     * phase read immediately after enabling the wave returns a STALE value
+     * (the old phase from before the restart, or 0) and any advance computed
+     * from it is meaningless (run 46268085191: both wave tests failed with
+     * opposite directions because phase0 was stale). Polling until the phase
+     * changes proves the effect is running and the returned value is current.
+     */
+    private float waitForWaveRunning(ActivityScenario<MainActivity> scenario, long timeoutMs) {
+        long deadline = SystemClock.uptimeMillis() + timeoutMs;
+        float prev = onActivity(scenario, a -> a.getWavePhase());
+        while (SystemClock.uptimeMillis() < deadline) {
+            SystemClock.sleep(500);
+            float cur = onActivity(scenario, a -> a.getWavePhase());
+            if (cur != prev) return cur;
+            prev = cur;
+        }
+        throw new AssertionError("Wave phase did not start advancing within " + timeoutMs + "ms");
+    }
+
     @Test
     public void waveAnimationFrameRate() {
         // Animation performance. The phase is driven by wall-clock time,
@@ -389,17 +421,24 @@ public class SmokeTest {
                      ActivityScenario.launch(MainActivity.class)) {
             assertDashboard(scenario);
             onActivity(scenario, a -> { a.setWaveAnimated(true); return null; });
-            SystemClock.sleep(1000);
-            float phase0 = onActivity(scenario, a -> a.getWavePhase());
+            // Wait for the wave to actually start (see waitForWaveRunning):
+            // a phase read before the first frame is stale and makes the
+            // advance meaningless.
+            float phase0 = waitForWaveRunning(scenario, 30000);
+            long t0 = SystemClock.uptimeMillis();
             double fps = measureFps(scenario, 5000);
             float phase1 = onActivity(scenario, a -> a.getWavePhase());
+            long t1 = SystemClock.uptimeMillis();
             android.util.Log.i("SmokeTest", "Wave animation measured FPS: " + fps + " (target 45)");
-            double expected = 5.0 / 12.0 * 2 * Math.PI;
-            double advanced = phase1 - phase0;
-            if (advanced < 0) advanced += 2 * Math.PI;
+            // Expected advance from the ACTUAL elapsed wall-clock time, not
+            // the nominal 5s: on TCG the onActivity reads add seconds, so
+            // assuming exactly 5s under-counts the expected advance (run
+            // 46268085191 tablet: 3.906 rad over ~7.5s of real time).
+            double expected = ((t1 - t0) / 12000.0) * 2 * Math.PI % (2 * Math.PI);
+            double advanced = forwardAdvance(phase1, phase0, 2 * Math.PI);
             if (Math.abs(advanced - expected) > 1.0) {
                 throw new AssertionError("Wave phase did not advance at full speed: advanced "
-                        + advanced + " rad in 5s, expected ~" + expected);
+                        + advanced + " rad over " + (t1 - t0) + "ms, expected ~" + expected);
             }
             if (fps <= 0) {
                 throw new AssertionError("No frames rendered while the wave animates (FPS " + fps + ")");
@@ -449,8 +488,11 @@ public class SmokeTest {
                      ActivityScenario.launch(MainActivity.class)) {
             assertDashboard(scenario);
             onActivity(scenario, a -> { a.setWaveAnimated(true); return null; });
+            // Wait for the wave to actually start (see waitForWaveRunning):
+            // reading phase0 before the first frame returns a stale value
+            // and makes every advance meaningless (run 46268085191).
+            float phase0 = waitForWaveRunning(scenario, 30000);
             long t0 = SystemClock.uptimeMillis();
-            float phase0 = onActivity(scenario, a -> a.getWavePhase());
             screenshot("09-wave-t0");
             SystemClock.sleep(6000);
             long t6 = SystemClock.uptimeMillis();

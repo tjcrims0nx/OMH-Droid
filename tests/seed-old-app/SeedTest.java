@@ -15,7 +15,7 @@ import static org.junit.Assert.assertTrue;
  * workflow copies it into a worktree of the old v0.1.0-alpha.1 commit
  * (ee44ac3), builds the old test APK there, and runs ONLY this test
  * against the installed old APK. The new build is then installed over
- * it and the suite's migrationFromV010Alpha1 verifies the seeded
+ * it and the suite's aMigrationFromV010Alpha1 verifies the seeded
  * credentials + history survived the upgrade.
  *
  * White-box (not UiAutomator): the old app's Views do not reliably
