@@ -45,6 +45,17 @@ import kotlinx.coroutines.delay
  * is enabled. The Canvas reads the phase state, so each update redraws
  * it — that is the animation.
  *
+ * The phase is a PURE FUNCTION of the system clock
+ * (uptimeMillis % 12000), with no `start` captured when the effect
+ * begins: an effect restart (recomposition recreating the composable)
+ * used to reset `start`, which skewed the measured advance — in the
+ * re-run of 46299665328 the tablet loop test's 6s checkpoint passed
+ * but the 12s checkpoint read ~1.66 rad too far ahead, consistent
+ * with the reference moving mid-window. With no `start`, a restart
+ * cannot move the phase, and two effects (if any overlap) compute the
+ * identical value. Tests measure advance (differences), never absolute
+ * phase, so the clock-anchored value is equivalent.
+ *
  * [animated] pauses the phase updates (static wave) so non-wave tests
  * run fast: a continuously animating wave prevents the UI from ever
  * idling and saturates the TCG emulator. The app defaults it on; tests
@@ -60,9 +71,10 @@ fun PurpleWave(
     var phase by remember { mutableStateOf(0f) }
     LaunchedEffect(animated) {
         if (!animated) return@LaunchedEffect
-        val start = SystemClock.uptimeMillis()
         while (true) {
-            val elapsed = (SystemClock.uptimeMillis() - start) % 12000L
+            // Pure function of the system clock — no `start` to reset on
+            // effect restart (see the class comment).
+            val elapsed = SystemClock.uptimeMillis() % 12000L
             val p = (elapsed / 12000f) * 2f * PI.toFloat()
             phase = p
             onPhase(p)
