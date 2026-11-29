@@ -10,7 +10,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -18,6 +17,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
 import kotlin.math.PI
 import kotlin.math.sin
+import kotlinx.coroutines.delay
 
 /**
  * Animated purple wave, matching the iOS interface: a glowing sine wave
@@ -31,8 +31,19 @@ import kotlin.math.sin
  * so a 12s wall-clock wait only advanced the phase ~4.4 rad. Computing
  * the phase from elapsed real time keeps the 12s loop exact regardless
  * of frame rate. [onPhase] reports the current phase (0..2*PI) after
- * each frame, so tests can verify the 12-second loop. Nothing in the UI
+ * each update, so tests can verify the 12-second loop. Nothing in the UI
  * reads it.
+ *
+ * The phase is updated on a TIMER (delay 100ms), not on frames: the
+ * previous withFrameNanos implementation only ran when a frame was
+ * produced, and when the UI was otherwise idle Compose scheduled no
+ * frames at all, so the phase never updated and the wave tests timed
+ * out waiting for it to start (run 46285478117: both wave tests failed
+ * at the waitForWaveRunning gate, flakily — the tablet FPS test passed
+ * but the loop test right after it failed). A timer resumes regardless
+ * of frame production, so the phase advances reliably whenever the wave
+ * is enabled. The Canvas reads the phase state, so each update redraws
+ * it — that is the animation.
  *
  * [animated] pauses the phase updates (static wave) so non-wave tests
  * run fast: a continuously animating wave prevents the UI from ever
@@ -51,12 +62,11 @@ fun PurpleWave(
         if (!animated) return@LaunchedEffect
         val start = SystemClock.uptimeMillis()
         while (true) {
-            withFrameNanos {
-                val elapsed = (SystemClock.uptimeMillis() - start) % 12000L
-                val p = (elapsed / 12000f) * 2f * PI.toFloat()
-                phase = p
-                onPhase(p)
-            }
+            val elapsed = (SystemClock.uptimeMillis() - start) % 12000L
+            val p = (elapsed / 12000f) * 2f * PI.toFloat()
+            phase = p
+            onPhase(p)
+            delay(100)
         }
     }
     Canvas(modifier = modifier.fillMaxWidth().height(110.dp)) {
