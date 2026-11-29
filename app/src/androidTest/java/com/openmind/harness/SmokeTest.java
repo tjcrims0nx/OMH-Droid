@@ -488,14 +488,14 @@ public class SmokeTest {
                      ActivityScenario.launch(MainActivity.class)) {
             assertDashboard(scenario);
             onActivity(scenario, a -> { a.setWaveAnimated(true); return null; });
-            // Screenshot FIRST, before any phase reading: on TCG a
-            // screenshot takes ~18s and blocks the main thread, which
-            // disrupts the LaunchedEffect (its start resets) — in run
-            // 46279044717 the screenshot between phase0 and phase6 made
-            // the phase advance only 0.767 loops over 24.32s of wall-clock
-            // time instead of 2.027 loops. Nothing may sit between the
-            // phase readings except the 6s sleeps.
-            screenshot("09-wave-t0");
+            // No screenshot before the phase readings: on TCG a screenshot
+            // takes ~18s and blocks the main thread, and in run 46295864387
+            // the loop test's pre-reading screenshot made the measured
+            // advance read ~43% fast on phone (4.508 rad over 6.001s instead
+            // of PI) while the FPS test — same rate check, no screenshot —
+            // passed on both devices. The phase assertions are the loop
+            // verification; the wave visual is covered by 10-wave-t12 below
+            // and 11-wave-animating in the FPS test.
             // Wait for the wave to actually start (see waitForWaveRunning):
             // reading phase0 before the first frame returns a stale value
             // and makes every advance meaningless (run 46268085191).
