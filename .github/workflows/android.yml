@@ -94,7 +94,17 @@ jobs:
             adb install old-app/app/build/outputs/apk/debug/app-debug.apk
             gradle :app:assembleDebugAndroidTest
             adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+            # Warm up the old app process before instrumentation (am
+            # instrument can stall starting a cold process on TCG), and
+            # capture logcat during the seed run: the seed hangs with zero
+            # runner output, so logcat is the only view of whether the
+            # runner process even started.
+            adb shell am start -n com.openmind.harness/.MainActivity || true
+            sleep 5
+            adb logcat -c || true
+            nohup adb logcat -v time > seed-logcat.txt 2>&1 & echo $! > seed-logcat.pid
             timeout 300 adb shell am instrument -w -e class com.openmind.harness.MigrationSeedTest com.openmind.harness.test/androidx.test.runner.AndroidJUnitRunner
+            kill $(cat seed-logcat.pid) 2>/dev/null || true
             git worktree remove --force ./old-app
             # Run the tests, but keep going to collect diagnostics even if they fail.
             # Use a flag FILE (not a shell variable): the runner executes each
@@ -121,6 +131,7 @@ jobs:
             emulator-screenshots/
             uploads/
             logcat.txt
+            seed-logcat.txt
             mock-server.log
 
   tablet:
@@ -181,7 +192,17 @@ jobs:
             adb install old-app/app/build/outputs/apk/debug/app-debug.apk
             gradle :app:assembleDebugAndroidTest
             adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+            # Warm up the old app process before instrumentation (am
+            # instrument can stall starting a cold process on TCG), and
+            # capture logcat during the seed run: the seed hangs with zero
+            # runner output, so logcat is the only view of whether the
+            # runner process even started.
+            adb shell am start -n com.openmind.harness/.MainActivity || true
+            sleep 5
+            adb logcat -c || true
+            nohup adb logcat -v time > seed-logcat.txt 2>&1 & echo $! > seed-logcat.pid
             timeout 300 adb shell am instrument -w -e class com.openmind.harness.MigrationSeedTest com.openmind.harness.test/androidx.test.runner.AndroidJUnitRunner
+            kill $(cat seed-logcat.pid) 2>/dev/null || true
             git worktree remove --force ./old-app
             # Run the tests, but keep going to collect diagnostics even if they fail.
             # Use a flag FILE (not a shell variable): the runner executes each
@@ -208,4 +229,5 @@ jobs:
             emulator-screenshots/
             uploads/
             logcat.txt
+            seed-logcat.txt
             mock-server.log
