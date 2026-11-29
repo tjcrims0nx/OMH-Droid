@@ -57,6 +57,11 @@ public class SmokeTest {
 
     private static final String MOCK_URL = "http://localhost:18080";
     private static final String MOCK_KEY = "omh-test-mock-key";
+    // Values seeded by tests/seed-old-app/SeedTest (run against the old
+    // v0.1.0-alpha.1 APK before the upgrade); must match that file.
+    private static final String SEED_MODEL = "migration-model";
+    private static final String SEED_USER_TEXT = "migration seed message";
+    private static final String SEED_ASSISTANT_TEXT = "mock openai reply";
 
     private UiDevice device;
 
@@ -321,7 +326,7 @@ public class SmokeTest {
 
     @Test
     public void migrationFromV010Alpha1() {
-        // Verifies data seeded by MigrationSeedTest (run against the old
+        // Verifies data seeded by tests/seed-old-app/SeedTest (run against the old
         // v0.1.0-alpha.1 APK before the new build was installed over it)
         // survived the upgrade: same prefs keys, same Keystore alias,
         // same history format. Fails clearly if the seed step did not run.
@@ -330,10 +335,10 @@ public class SmokeTest {
             assertDashboard(scenario);
             String url = pref(scenario, "openaiurl");
             String model = pref(scenario, "openaimodel");
-            if (!MigrationSeedTest.MOCK_URL.equals(url)) {
+            if (!MOCK_URL.equals(url)) {
                 throw new AssertionError("Migrated URL wrong (seed step may not have run): " + url);
             }
-            if (!MigrationSeedTest.SEED_MODEL.equals(model)) {
+            if (!SEED_MODEL.equals(model)) {
                 throw new AssertionError("Migrated model wrong (seed step may not have run): " + model);
             }
             String key = onActivity(scenario, a -> {
@@ -343,12 +348,12 @@ public class SmokeTest {
                     throw new AssertionError("Migrated key does not decrypt", e);
                 }
             });
-            if (!MigrationSeedTest.MOCK_KEY.equals(key)) {
+            if (!MOCK_KEY.equals(key)) {
                 throw new AssertionError("Migrated key wrong");
             }
             // Seeded conversation is recovered and shown.
-            waitForHistory(scenario, MigrationSeedTest.SEED_USER_TEXT, 10000);
-            waitForHistory(scenario, MigrationSeedTest.SEED_ASSISTANT_TEXT, 10000);
+            waitForHistory(scenario, SEED_USER_TEXT, 10000);
+            waitForHistory(scenario, SEED_ASSISTANT_TEXT, 10000);
             screenshot("08-migration-recovery");
         }
     }

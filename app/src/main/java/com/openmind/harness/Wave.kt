@@ -10,7 +10,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Path
@@ -29,6 +29,14 @@ import kotlin.math.sin
  *
  * [onPhase] reports the current phase (0..2*PI) after each frame, so
  * tests can verify the 12-second loop. Nothing in the UI reads it.
+ *
+ * Phase reporting uses LaunchedEffect(phase), not SideEffect: the phase
+ * is only read inside the Canvas draw scope (which subscribes for
+ * redraw, not recomposition), so a SideEffect never re-ran and the
+ * reported phase stayed at its initial 0.0 even while the wave drew.
+ * LaunchedEffect keyed on the phase re-runs on every phase change.
+ * Draw cost is kept low for the TCG software emulator (48 steps, a
+ * narrower glow) so the animation does not saturate the emulator CPU.
  */
 @Composable
 fun PurpleWave(modifier: Modifier = Modifier, onPhase: (Float) -> Unit = {}) {
@@ -42,13 +50,13 @@ fun PurpleWave(modifier: Modifier = Modifier, onPhase: (Float) -> Unit = {}) {
         ),
         label = "wavePhase"
     )
-    SideEffect { onPhase(phase) }
+    LaunchedEffect(phase) { onPhase(phase) }
     Canvas(modifier = modifier.fillMaxWidth().height(110.dp)) {
         val w = size.width
         val h = size.height
         val midY = h * 0.55f
         val path = Path()
-        val steps = 96
+        val steps = 48
         for (i in 0..steps) {
             val t = i.toFloat() / steps
             val x = w * t
@@ -63,12 +71,12 @@ fun PurpleWave(modifier: Modifier = Modifier, onPhase: (Float) -> Unit = {}) {
         drawPath(
             path = path,
             color = OmhAccent.copy(alpha = 0.12f),
-            style = Stroke(width = 28f, cap = StrokeCap.Round)
+            style = Stroke(width = 18f, cap = StrokeCap.Round)
         )
         drawPath(
             path = path,
             color = OmhAccent.copy(alpha = 0.30f),
-            style = Stroke(width = 10f, cap = StrokeCap.Round)
+            style = Stroke(width = 8f, cap = StrokeCap.Round)
         )
         drawPath(
             path = path,
