@@ -59,6 +59,7 @@ jobs:
           arch: x86_64
           profile: pixel_6
           emulator-boot-timeout: 1200
+          disable-animations: false
           script: |
             nohup python3 tests/mock-provider-server.py > mock-server.log 2>&1 & echo $! > mock-server.pid
             for i in $(seq 1 30); do curl -sf http://127.0.0.1:18080/v1/models && break || sleep 1; done
@@ -72,7 +73,7 @@ jobs:
             adb shell input keyevent 82 || true
             adb shell settings put global window_animation_scale 0 || true
             adb shell settings put global transition_animation_scale 0 || true
-            adb shell settings put global animator_duration_scale 0 || true
+            adb shell settings put global animator_duration_scale 1 || true
             # Forward the emulator's localhost:18080 to the host so the app
             # and the test reach the mock server without the 10.0.2.2
             # gateway (which refused connections even with the server alive).
@@ -166,6 +167,7 @@ jobs:
           arch: x86_64
           profile: pixel_tablet
           emulator-boot-timeout: 1200
+          disable-animations: false
           script: |
             nohup python3 tests/mock-provider-server.py > mock-server.log 2>&1 & echo $! > mock-server.pid
             for i in $(seq 1 30); do curl -sf http://127.0.0.1:18080/v1/models && break || sleep 1; done
@@ -179,7 +181,7 @@ jobs:
             adb shell input keyevent 82 || true
             adb shell settings put global window_animation_scale 0 || true
             adb shell settings put global transition_animation_scale 0 || true
-            adb shell settings put global animator_duration_scale 0 || true
+            adb shell settings put global animator_duration_scale 1 || true
             # Forward the emulator's localhost:18080 to the host so the app
             # and the test reach the mock server without the 10.0.2.2
             # gateway (which refused connections even with the server alive).

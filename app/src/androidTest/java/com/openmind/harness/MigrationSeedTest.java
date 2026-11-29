@@ -68,8 +68,13 @@ public class MigrationSeedTest {
         assertNotNull("No launch intent for old app", launch);
         launch.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK);
         ctx.startActivity(launch);
-        // Wait for the dashboard (Settings button).
-        UiObject2 settings = device.wait(Until.findObject(By.text("Settings")), 30000);
+        // Let the UI settle before querying the accessibility hierarchy:
+        // on the loaded TCG emulator the hierarchy can lag the displayed
+        // activity, and a lookup issued too early returns null even
+        // though the dashboard is on screen. Then allow a full minute
+        // for the Settings button to appear.
+        device.waitForIdle(15000);
+        UiObject2 settings = device.wait(Until.findObject(By.text("Settings")), 60000);
         assertNotNull("Old app dashboard did not appear (no Settings button)", settings);
         settings.click();
         // Wait for the provider settings dialog.
