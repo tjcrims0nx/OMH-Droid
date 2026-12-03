@@ -56,14 +56,17 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Enable hardware acceleration for Android WebView
+        run: |
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
       - name: Build the streaming dashboard fixture
         working-directory: harness/frontend-next
         run: npm install --no-audit --no-fund && npm run build
       - name: Phone emulator smoke tests
         uses: reactivecircus/android-emulator-runner@v2
-        env:
-          ANDROID_I_WANT_MY_TCG: 'yes'
         with:
+          disable-linux-hw-accel: false
           api-level: 34
           target: default
           arch: x86_64
@@ -133,14 +136,17 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Enable hardware acceleration for Android WebView
+        run: |
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
       - name: Build the streaming dashboard fixture
         working-directory: harness/frontend-next
         run: npm install --no-audit --no-fund && npm run build
       - name: Tablet emulator smoke tests
         uses: reactivecircus/android-emulator-runner@v2
-        env:
-          ANDROID_I_WANT_MY_TCG: 'yes'
         with:
+          disable-linux-hw-accel: false
           api-level: 34
           target: default
           arch: x86_64

@@ -53,6 +53,16 @@ public final class LiveDashboardActivity extends Activity {
                             || !origin.getHost().equalsIgnoreCase(next.getHost()) || port(origin) != port(next);
                 } catch (IllegalArgumentException e) { return true; }
             }
+            @Override public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) {
+                layout.removeView(view);
+                view.destroy();
+                dashboard = null;
+                Button retry = new Button(LiveDashboardActivity.this);
+                retry.setText("Dashboard closed. Tap to reopen.");
+                retry.setOnClickListener(v -> recreate());
+                layout.addView(retry);
+                return true;
+            }
             @Override public void onReceivedError(WebView view, WebResourceRequest req, WebResourceError error) {
                 if (req.isForMainFrame())
                     Toast.makeText(LiveDashboardActivity.this, "Could not reach the dashboard.", Toast.LENGTH_LONG).show();
