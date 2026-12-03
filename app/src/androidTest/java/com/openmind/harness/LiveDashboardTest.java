@@ -87,7 +87,7 @@ public class LiveDashboardTest {
         }
     }
 
-    @Test(timeout = 240000) public void structuredReplyRendersBeforeProviderFinishes() throws Exception {
+    private static Intent dashboardIntent() throws Exception {
         Context context = ApplicationProvider.getApplicationContext();
         String address;
         HttpURLConnection fixture = (HttpURLConnection)new URL("http://localhost:18080/dashboard-fixture").openConnection();
@@ -97,8 +97,26 @@ public class LiveDashboardTest {
                 fixture.getInputStream(), java.nio.charset.StandardCharsets.UTF_8))) {
             address = new org.json.JSONObject(reader.readLine()).getString("address");
         } finally { fixture.disconnect(); }
-        Intent intent = new Intent(context, LiveDashboardActivity.class)
-                .putExtra("address", address);
+        return new Intent(context, LiveDashboardActivity.class).putExtra("address", address);
+    }
+
+    @Test(timeout = 240000) public void suggestionDraftSurvivesRotation() throws Exception {
+        try (ActivityScenario<LiveDashboardActivity> scenario = ActivityScenario.launch(dashboardIntent())) {
+            scenario.onActivity(a -> a.setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT));
+            until(scenario, "innerHeight > innerWidth && !!document.querySelector('.suggestions button')");
+            until(scenario, "(()=>{document.querySelector('.suggestions button').click();return true})()");
+            until(scenario, "document.querySelector('#message').value === 'Plan a project'");
+            scenario.onActivity(a -> a.setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE));
+            until(scenario, "innerWidth > innerHeight && document.querySelector('#message')?.value === 'Plan a project'");
+            until(scenario, "Array.from(document.querySelectorAll('.suggestions button,#message,.composer button')).every(e=>{"
+                    + "const r=e.getBoundingClientRect();return r.top>=0 && r.bottom<=innerHeight && "
+                    + "e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))})");
+            capture(scenario, "openui-landscape-draft");
+        }
+    }
+
+    @Test(timeout = 240000) public void structuredReplyRendersBeforeProviderFinishes() throws Exception {
+        Intent intent = dashboardIntent();
         try (ActivityScenario<LiveDashboardActivity> scenario = ActivityScenario.launch(intent)) {
             until(scenario, "!!document.querySelector('#chat-provider option[value=ollama]')");
             until(scenario, "(()=>{const s=document.querySelector('#chat-provider');s.value='ollama';"
