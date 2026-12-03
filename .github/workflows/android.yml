@@ -58,6 +58,7 @@ jobs:
           node-version: '22'
       - name: Enable hardware acceleration for Android WebView
         run: |
+          command -v tesseract || (sudo apt-get update && sudo apt-get install -y tesseract-ocr)
           sudo setfacl -m "u:$(id -un):rw" /dev/kvm
           test -r /dev/kvm && test -w /dev/kvm
       - name: Build the streaming dashboard fixture
@@ -143,6 +144,7 @@ jobs:
           node-version: '22'
       - name: Enable hardware acceleration for Android WebView
         run: |
+          command -v tesseract || (sudo apt-get update && sudo apt-get install -y tesseract-ocr)
           sudo setfacl -m "u:$(id -un):rw" /dev/kvm
           test -r /dev/kvm && test -w /dev/kvm
       - name: Build the streaming dashboard fixture

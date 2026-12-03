@@ -56,6 +56,17 @@ public class LiveDashboardTest {
             });
         });
         assertTrue("WebView must present the reply before capture", presented.await(10, TimeUnit.SECONDS));
+        long deadline = SystemClock.elapsedRealtime() + 20000;
+        do {
+            int status = uploadScreen(name);
+            if (status == 200) return;
+            assertEquals("Unexpected screenshot response", 409, status);
+            SystemClock.sleep(300);
+        } while (SystemClock.elapsedRealtime() < deadline);
+        fail("Captured pixels did not show the expected reply: " + name);
+    }
+
+    private static int uploadScreen(String name) throws Exception {
         android.graphics.Bitmap bitmap = androidx.test.platform.app.InstrumentationRegistry
                 .getInstrumentation().getUiAutomation().takeScreenshot();
         assertNotNull("The emulator must provide a rendered screen", bitmap);
@@ -69,7 +80,7 @@ public class LiveDashboardTest {
             try (java.io.OutputStream out = upload.getOutputStream()) {
                 assertTrue(bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out));
             }
-            assertEquals(200, upload.getResponseCode());
+            return upload.getResponseCode();
         } finally {
             upload.disconnect();
             bitmap.recycle();

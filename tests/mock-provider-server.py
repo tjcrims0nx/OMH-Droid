@@ -22,6 +22,7 @@ or request content can leak into CI logs.
 import json
 import os
 import re
+import subprocess
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
@@ -82,6 +83,14 @@ class Handler(BaseHTTPRequestHandler):
             os.makedirs(UPLOAD_DIR, exist_ok=True)
             with open(os.path.join(UPLOAD_DIR, name), "wb") as f:
                 f.write(body)
+            expected = {"openui-stream-complete.png": "finished",
+                        "openui-stream-in-progress.png": "visible before completion"}.get(name)
+            if expected:
+                scan = subprocess.run(["tesseract", "stdin", "stdout", "--psm", "11"],
+                                      input=body, capture_output=True, timeout=8, check=True)
+                if expected not in " ".join(scan.stdout.decode().lower().split()):
+                    self._send_json({"ok": False}, status=409)
+                    return
             self._send_json({"ok": True, "file": name, "bytes": len(body)})
             return
         if parsed.path == "/chat/completions":
