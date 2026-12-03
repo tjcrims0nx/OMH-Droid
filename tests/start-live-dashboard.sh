@@ -7,7 +7,7 @@ for _ in {1..60}; do
     if [[ -s dashboard-url.txt ]]; then
         url=$(head -1 dashboard-url.txt)
         [[ "$url" =~ ^http://127\.0\.0\.1:([0-9]+)$ ]]
-        adb reverse tcp:18081 "tcp:${BASH_REMATCH[1]}"
+        adb reverse "tcp:${BASH_REMATCH[1]}" "tcp:${BASH_REMATCH[1]}"
         exit 0
     fi
     sleep 1

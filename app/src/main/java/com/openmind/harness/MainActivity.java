@@ -24,7 +24,7 @@ public class MainActivity extends Activity {
     prefs.edit().putString("liveDashboardUrl",url.toASCIIString()).apply();
     dialog.dismiss();
     startActivity(new Intent(this,LiveDashboardActivity.class).putExtra("address",url.toASCIIString()));
-   } catch (IllegalArgumentException e) { address.setError("Enter the HTTPS address of your dashboard."); }
+   } catch (IllegalArgumentException e) { address.setError("Enter a local loopback or HTTPS dashboard URL."); }
   }));
   dialog.show();
  }

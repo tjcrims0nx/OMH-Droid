@@ -17,9 +17,9 @@ public final class LiveDashboardActivity extends Activity {
 
     static URI address(String value) {
         URI url = URI.create(value.trim());
-        boolean debugLocal = BuildConfig.DEBUG && "localhost".equals(url.getHost())
+        boolean loopback = ("127.0.0.1".equals(url.getHost()) || (BuildConfig.DEBUG && "localhost".equals(url.getHost())))
                 && "http".equalsIgnoreCase(url.getScheme());
-        if ((!debugLocal && !"https".equalsIgnoreCase(url.getScheme())) || url.getHost() == null
+        if ((!loopback && !"https".equalsIgnoreCase(url.getScheme())) || url.getHost() == null
                 || url.getRawUserInfo() != null || url.getRawQuery() != null || url.getRawFragment() != null)
             throw new IllegalArgumentException("Invalid dashboard URL");
         return url;

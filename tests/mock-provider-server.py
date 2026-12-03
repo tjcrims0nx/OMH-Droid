@@ -44,6 +44,10 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
+        if self.path == "/dashboard-fixture":
+            with open("dashboard-url.txt") as fixture:
+                self._send_json({"address": fixture.readline().strip()})
+            return
         if self.path in ("/api/v1/ready", "/api/v1/capabilities"):
             if self.headers.get("Authorization") != "Bearer android-discovery-test-token-only-1234":
                 self._send_json({"error": {"code": "unauthorized"}}, status=401)
