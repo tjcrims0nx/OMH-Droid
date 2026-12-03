@@ -43,13 +43,16 @@ public class LiveDashboardTest {
         fail("Timed out waiting for dashboard condition: " + js);
     }
 
-    @Test public void structuredReplyRendersBeforeProviderFinishes() throws Exception {
+    @Test(timeout = 240000) public void structuredReplyRendersBeforeProviderFinishes() throws Exception {
         Context context = ApplicationProvider.getApplicationContext();
         String address;
+        HttpURLConnection fixture = (HttpURLConnection)new URL("http://localhost:18080/dashboard-fixture").openConnection();
+        fixture.setConnectTimeout(5000);
+        fixture.setReadTimeout(5000);
         try (java.io.BufferedReader reader = new java.io.BufferedReader(new java.io.InputStreamReader(
-                new URL("http://localhost:18080/dashboard-fixture").openStream(), java.nio.charset.StandardCharsets.UTF_8))) {
+                fixture.getInputStream(), java.nio.charset.StandardCharsets.UTF_8))) {
             address = new org.json.JSONObject(reader.readLine()).getString("address");
-        }
+        } finally { fixture.disconnect(); }
         Intent intent = new Intent(context, LiveDashboardActivity.class)
                 .putExtra("address", address);
         try (ActivityScenario<LiveDashboardActivity> scenario = ActivityScenario.launch(intent)) {

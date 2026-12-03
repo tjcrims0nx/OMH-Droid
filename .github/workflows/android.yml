@@ -95,7 +95,7 @@ jobs:
             # Run the tests, but keep going to collect diagnostics even if they fail.
             # Use a flag FILE (not a shell variable): the runner executes each
             # script line as a separate `sh -c`, so variables do not persist.
-            gradle :app:connectedDebugAndroidTest || touch test-failed.flag
+            timeout --kill-after=30s 12m gradle :app:connectedDebugAndroidTest || touch test-failed.flag
             curl -sf http://127.0.0.1:18080/v1/models && echo "mock server alive after tests" || echo "MOCK SERVER NOT ALIVE after tests"
             adb logcat -d > logcat-raw.txt || true
             sed 's/omh-test-mock-key/[REDACTED]/g' logcat-raw.txt > logcat.txt
@@ -115,6 +115,7 @@ jobs:
             uploads/
             logcat.txt
             mock-server.log
+            dashboard-fixture.log
 
   tablet:
     needs: build
@@ -175,7 +176,7 @@ jobs:
             # Run the tests, but keep going to collect diagnostics even if they fail.
             # Use a flag FILE (not a shell variable): the runner executes each
             # script line as a separate `sh -c`, so variables do not persist.
-            gradle :app:connectedDebugAndroidTest || touch test-failed.flag
+            timeout --kill-after=30s 12m gradle :app:connectedDebugAndroidTest || touch test-failed.flag
             curl -sf http://127.0.0.1:18080/v1/models && echo "mock server alive after tests" || echo "MOCK SERVER NOT ALIVE after tests"
             adb logcat -d > logcat-raw.txt || true
             sed 's/omh-test-mock-key/[REDACTED]/g' logcat-raw.txt > logcat.txt
@@ -195,3 +196,4 @@ jobs:
             uploads/
             logcat.txt
             mock-server.log
+            dashboard-fixture.log
