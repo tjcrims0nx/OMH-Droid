@@ -44,6 +44,14 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
+        if self.path in ("/api/v1/ready", "/api/v1/capabilities"):
+            if self.headers.get("Authorization") != "Bearer android-discovery-test-token-only-1234":
+                self._send_json({"error": {"code": "unauthorized"}}, status=401)
+            elif self.path.endswith("/ready"):
+                self._send_json({"version": 1, "service": "gateway", "ready": True})
+            else:
+                self._send_json({"version": 1, "operations": ["ready", "capabilities"]})
+            return
         if self.path == "/v1/models":
             self._send_json({"object": "list", "data": [
                 {"id": "mock-openai-model", "object": "model"},

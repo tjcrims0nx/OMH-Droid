@@ -37,3 +37,7 @@ Build using JDK 17, Gradle 8.9 and Android SDK 35: `gradle :app:assembleDebug :a
 ## What's next
 
 The native OpenUI interface (Kotlin + Jetpack Compose, Material 3, black/neon-purple OMH theme, animated purple wave, floating composer, collapsible sidebar, provider/model selector, settings for providers, connectors and plugins) is being built in a separate branch (`feature/native-openui-compose`) from the verified `ee44ac3` commit. That branch will not be merged or released until its own phone and tablet emulator tests pass and its screenshots are approved. The verified v0.1.0-alpha.1 APK stays available throughout that work.
+
+### Read-only harness discovery
+
+Tap **Check runtime**, enter the HTTPS base address of your OMH gateway and its dedicated discovery token, then tap **Check**. The client reads the v1 readiness and capabilities endpoints. The token is used for that check and is not saved. Discovery grants no access to tasks, files or chat providers.
