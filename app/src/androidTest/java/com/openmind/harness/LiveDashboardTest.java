@@ -43,7 +43,19 @@ public class LiveDashboardTest {
         fail("Timed out waiting for dashboard condition: " + js);
     }
 
-    private static void capture(String name) throws Exception {
+    private static void capture(ActivityScenario<LiveDashboardActivity> scenario, String name) throws Exception {
+        // A DOM update can be visible to JavaScript one frame before the
+        // compositor presents it. Capture only after that visual state draws.
+        java.util.concurrent.CountDownLatch presented = new java.util.concurrent.CountDownLatch(1);
+        scenario.onActivity(a -> {
+            WebView web = findWeb(a.findViewById(android.R.id.content));
+            web.postVisualStateCallback(0, new WebView.VisualStateCallback() {
+                @Override public void onComplete(long requestId) {
+                    web.postOnAnimation(() -> web.postOnAnimation(presented::countDown));
+                }
+            });
+        });
+        assertTrue("WebView must present the reply before capture", presented.await(10, TimeUnit.SECONDS));
         android.graphics.Bitmap bitmap = androidx.test.platform.app.InstrumentationRegistry
                 .getInstrumentation().getUiAutomation().takeScreenshot();
         assertNotNull("The emulator must provide a rendered screen", bitmap);
@@ -86,7 +98,7 @@ public class LiveDashboardTest {
             until(scenario, "(()=>{const b=document.querySelector('button[type=submit]');"
                     + "if(!b||b.disabled)return false;b.click();return true})()");
             until(scenario, "document.body.innerText.includes('Visible before completion') && !document.querySelector('td')");
-            capture("openui-stream-in-progress");
+            capture(scenario, "openui-stream-in-progress");
             HttpURLConnection release = (HttpURLConnection)new URL("http://localhost:18080/finish-stream").openConnection();
             try {
                 release.setRequestMethod("POST");
@@ -95,7 +107,7 @@ public class LiveDashboardTest {
                 assertEquals(200, release.getResponseCode());
             } finally { release.disconnect(); }
             until(scenario, "Array.from(document.querySelectorAll('td')).some(c=>c.textContent==='Finished')");
-            capture("openui-stream-complete");
+            capture(scenario, "openui-stream-complete");
         }
     }
 }
