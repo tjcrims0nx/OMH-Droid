@@ -65,6 +65,11 @@ class Handler(BaseHTTPRequestHandler):
         length = int(self.headers.get("Content-Length") or 0)
         body = self.rfile.read(length) if length else b""
         parsed = urlparse(self.path)
+        if parsed.path == "/finish-stream":
+            with open("dashboard-input.fifo", "w") as release:
+                release.write("finish\n")
+            self._send_json({"ok": True})
+            return
         if parsed.path == "/upload":
             # Save an uploaded file (e.g. a screenshot) to ./uploads/.
             # Sanitize the filename to block path traversal.

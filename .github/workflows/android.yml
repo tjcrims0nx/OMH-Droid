@@ -48,6 +48,17 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+      - uses: actions/checkout@v4
+        with:
+          repository: tjcrims0nx/openmind-harness
+          ref: 9af5460788b14540511540aa6364afa9037caa52
+          path: harness
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build the streaming dashboard fixture
+        working-directory: harness/frontend-next
+        run: npm install --no-audit --no-fund && npm run build
       - name: Phone emulator smoke tests
         uses: reactivecircus/android-emulator-runner@v2
         env:
@@ -76,6 +87,7 @@ jobs:
             # and the test reach the mock server without the 10.0.2.2
             # gateway (which refused connections even with the server alive).
             adb reverse tcp:18080 tcp:18080 || true
+            bash tests/start-live-dashboard.sh
             curl -sf http://127.0.0.1:18080/v1/models && echo "mock server alive before tests" || echo "MOCK SERVER NOT ALIVE before tests"
             # Run the tests, but keep going to collect diagnostics even if they fail.
             # Use a flag FILE (not a shell variable): the runner executes each
@@ -113,6 +125,17 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+      - uses: actions/checkout@v4
+        with:
+          repository: tjcrims0nx/openmind-harness
+          ref: 9af5460788b14540511540aa6364afa9037caa52
+          path: harness
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build the streaming dashboard fixture
+        working-directory: harness/frontend-next
+        run: npm install --no-audit --no-fund && npm run build
       - name: Tablet emulator smoke tests
         uses: reactivecircus/android-emulator-runner@v2
         env:
@@ -141,6 +164,7 @@ jobs:
             # and the test reach the mock server without the 10.0.2.2
             # gateway (which refused connections even with the server alive).
             adb reverse tcp:18080 tcp:18080 || true
+            bash tests/start-live-dashboard.sh
             curl -sf http://127.0.0.1:18080/v1/models && echo "mock server alive before tests" || echo "MOCK SERVER NOT ALIVE before tests"
             # Run the tests, but keep going to collect diagnostics even if they fail.
             # Use a flag FILE (not a shell variable): the runner executes each

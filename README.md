@@ -41,3 +41,8 @@ The native OpenUI interface (Kotlin + Jetpack Compose, Material 3, black/neon-pu
 ### Read-only harness discovery
 
 Tap **Check runtime**, enter the HTTPS base address of your OMH gateway and its dedicated discovery token, then tap **Check**. The client reads the v1 readiness and capabilities endpoints. The token is used for that check and is not saved. Discovery grants no access to tasks, files or chat providers.
+
+**Live dashboard** opens a running harness's OpenUI dashboard inside the app.
+Enter its HTTPS URL, then connect with the dashboard access token when prompted.
+The harness supplies the models and streams the components. Native provider
+credentials stay in native chat. Debug builds also accept adb-reversed localhost HTTP.

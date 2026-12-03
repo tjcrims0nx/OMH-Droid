@@ -7,8 +7,27 @@ public class MainActivity extends Activity {
  Button button(String s){Button b=new Button(this);b.setText(s);b.setTextColor(purple);return b;}
  String prefix(){return provider.getSelectedItemPosition()==1?"anthropic":"openai";}
  public void onCreate(Bundle b){super.onCreate(b);prefs=getSharedPreferences("omh",0);root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setBackgroundColor(bg);root.setPadding(dp(16),dp(24),dp(16),dp(12));setContentView(root);TextView title=text("OPENMIND / HARNESS",24);title.setTextColor(purple);root.addView(title);LinearLayout bar=new LinearLayout(this);provider=new Spinner(this);provider.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,names));provider.setSelection(prefs.getInt("selected",0));bar.addView(provider,new LinearLayout.LayoutParams(0,-2,1));Button settings=button("Settings");bar.addView(settings);settings.setOnClickListener(v->configure());root.addView(bar);
+ Button live=button("Live dashboard");root.addView(live);live.setOnClickListener(v->openLiveDashboard());
  Button runtime=button("Check runtime");root.addView(runtime);runtime.setOnClickListener(v->checkRuntime());
  provider.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){public void onNothingSelected(AdapterView<?> p){} public void onItemSelected(AdapterView<?> p,View v,int pos,long id){prefs.edit().putInt("selected",pos).apply();}});scroll=new ScrollView(this);messages=new LinearLayout(this);messages.setOrientation(LinearLayout.VERTICAL);scroll.addView(messages);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));try{history=new JSONArray(prefs.getString("history","[]"));}catch(Exception ignored){} redraw();LinearLayout row=new LinearLayout(this);composer=new EditText(this);composer.setHint("Message OpenMind…");composer.setTextColor(-1);composer.setMaxLines(4);row.addView(composer,new LinearLayout.LayoutParams(0,-2,1));send=button("Send");row.addView(send);root.addView(row);send.setOnClickListener(v->submit());}
+ void openLiveDashboard() {
+  LinearLayout form=new LinearLayout(this);
+  form.setPadding(dp(20),0,dp(20),0);
+  EditText address=field(form,"Dashboard URL",prefs.getString("liveDashboardUrl",""));
+  address.setSingleLine(true);
+  address.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);
+  AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Connect to live dashboard").setView(form)
+      .setNegativeButton("Cancel",null).setPositiveButton("Open",null).create();
+  dialog.setOnShowListener(ignored->dialog.getButton(-1).setOnClickListener(v->{
+   try {
+    URI url=LiveDashboardActivity.address(address.getText().toString());
+    prefs.edit().putString("liveDashboardUrl",url.toASCIIString()).apply();
+    dialog.dismiss();
+    startActivity(new Intent(this,LiveDashboardActivity.class).putExtra("address",url.toASCIIString()));
+   } catch (IllegalArgumentException e) { address.setError("Enter the HTTPS address of your dashboard."); }
+  }));
+  dialog.show();
+ }
  void checkRuntime() {
   LinearLayout form=new LinearLayout(this);
   form.setOrientation(LinearLayout.VERTICAL);

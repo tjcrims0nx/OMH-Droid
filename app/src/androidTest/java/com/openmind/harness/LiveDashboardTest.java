@@ -1,0 +1,70 @@
+package com.openmind.harness;
+
+import android.content.Context;
+import android.content.Intent;
+import android.os.SystemClock;
+import android.webkit.WebView;
+import android.view.View;
+import android.view.ViewGroup;
+import androidx.test.core.app.ActivityScenario;
+import androidx.test.core.app.ApplicationProvider;
+import androidx.test.ext.junit.runners.AndroidJUnit4;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.TimeUnit;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import static org.junit.Assert.*;
+
+@RunWith(AndroidJUnit4.class)
+public class LiveDashboardTest {
+    private static WebView findWeb(View view) {
+        if (view instanceof WebView) return (WebView)view;
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup)view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                WebView web = findWeb(group.getChildAt(i));
+                if (web != null) return web;
+            }
+        }
+        return null;
+    }
+
+    private static void until(ActivityScenario<LiveDashboardActivity> scenario, String js) throws Exception {
+        long deadline = SystemClock.elapsedRealtime() + 60000;
+        do {
+            ArrayBlockingQueue<String> result = new ArrayBlockingQueue<>(1);
+            scenario.onActivity(a -> findWeb(a.findViewById(android.R.id.content))
+                    .evaluateJavascript(js, value -> result.offer(value == null ? "null" : value)));
+            if ("true".equals(result.poll(5, TimeUnit.SECONDS))) return;
+            SystemClock.sleep(150);
+        } while (SystemClock.elapsedRealtime() < deadline);
+        fail("Timed out waiting for dashboard condition: " + js);
+    }
+
+    @Test public void structuredReplyRendersBeforeProviderFinishes() throws Exception {
+        Context context = ApplicationProvider.getApplicationContext();
+        Intent intent = new Intent(context, LiveDashboardActivity.class)
+                .putExtra("address", "http://localhost:18081");
+        try (ActivityScenario<LiveDashboardActivity> scenario = ActivityScenario.launch(intent)) {
+            until(scenario, "!!document.querySelector('#chat-provider option[value=ollama]')");
+            until(scenario, "(()=>{const s=document.querySelector('#chat-provider');s.value='ollama';"
+                    + "s.dispatchEvent(new Event('change',{bubbles:true}));return true})()");
+            until(scenario, "(()=>{const t=document.querySelector('#message');"
+                    + "Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(t,'Show a progress report');"
+                    + "t.dispatchEvent(new Event('input',{bubbles:true}));return true})()");
+            until(scenario, "(()=>{const b=document.querySelector('button[type=submit]');"
+                    + "if(!b||b.disabled)return false;b.click();return true})()");
+            until(scenario, "document.body.innerText.includes('Visible before completion') && !document.querySelector('td')");
+            HttpURLConnection release = (HttpURLConnection)new URL("http://localhost:18080/finish-stream").openConnection();
+            try {
+                release.setRequestMethod("POST");
+                release.setConnectTimeout(5000);
+                release.setReadTimeout(5000);
+                assertEquals(200, release.getResponseCode());
+            } finally { release.disconnect(); }
+            until(scenario, "Array.from(document.querySelectorAll('td')).some(c=>c.textContent==='Finished')");
+        }
+    }
+}
