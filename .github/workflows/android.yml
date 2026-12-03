@@ -51,7 +51,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: tjcrims0nx/openmind-harness
-          ref: 4e9e2aa2d518d4f40cf44af11f44cabff9517cb9
+          ref: e1b46cfcf69f9632445db34ccd72a8bd0cbc76ff
           path: harness
       - uses: actions/setup-node@v4
         with:
@@ -137,7 +137,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: tjcrims0nx/openmind-harness
-          ref: 4e9e2aa2d518d4f40cf44af11f44cabff9517cb9
+          ref: e1b46cfcf69f9632445db34ccd72a8bd0cbc76ff
           path: harness
       - uses: actions/setup-node@v4
         with:
