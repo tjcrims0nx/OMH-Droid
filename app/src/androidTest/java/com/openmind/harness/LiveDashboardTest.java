@@ -43,6 +43,27 @@ public class LiveDashboardTest {
         fail("Timed out waiting for dashboard condition: " + js);
     }
 
+    private static void capture(String name) throws Exception {
+        android.graphics.Bitmap bitmap = androidx.test.platform.app.InstrumentationRegistry
+                .getInstrumentation().getUiAutomation().takeScreenshot();
+        assertNotNull("The emulator must provide a rendered screen", bitmap);
+        HttpURLConnection upload = (HttpURLConnection)new URL(
+                "http://localhost:18080/upload?file=" + name + ".png").openConnection();
+        try {
+            upload.setDoOutput(true);
+            upload.setRequestMethod("POST");
+            upload.setConnectTimeout(5000);
+            upload.setReadTimeout(10000);
+            try (java.io.OutputStream out = upload.getOutputStream()) {
+                assertTrue(bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out));
+            }
+            assertEquals(200, upload.getResponseCode());
+        } finally {
+            upload.disconnect();
+            bitmap.recycle();
+        }
+    }
+
     @Test(timeout = 240000) public void structuredReplyRendersBeforeProviderFinishes() throws Exception {
         Context context = ApplicationProvider.getApplicationContext();
         String address;
@@ -65,6 +86,7 @@ public class LiveDashboardTest {
             until(scenario, "(()=>{const b=document.querySelector('button[type=submit]');"
                     + "if(!b||b.disabled)return false;b.click();return true})()");
             until(scenario, "document.body.innerText.includes('Visible before completion') && !document.querySelector('td')");
+            capture("openui-stream-in-progress");
             HttpURLConnection release = (HttpURLConnection)new URL("http://localhost:18080/finish-stream").openConnection();
             try {
                 release.setRequestMethod("POST");
@@ -73,6 +95,7 @@ public class LiveDashboardTest {
                 assertEquals(200, release.getResponseCode());
             } finally { release.disconnect(); }
             until(scenario, "Array.from(document.querySelectorAll('td')).some(c=>c.textContent==='Finished')");
+            capture("openui-stream-complete");
         }
     }
 }
