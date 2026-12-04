@@ -1,0 +1,23 @@
+name: Publish verified mobile preview
+on:
+  push:
+    branches: [release/mobile-preview-20261204]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify artifacts and publish pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p bundle
+          gh run download 47226989750 -R "$GITHUB_REPOSITORY" -n OMH-Android-debug -D input
+          cp input/app/build/outputs/apk/debug/app-debug.apk bundle/OMH-Android-debug.apk
+          cd bundle
+          echo '668dc717a6bfca131f787c25cdf6c284cb01c4383ab06d9bed653d0c4b26a850  OMH-Android-debug.apk' | sha256sum --check
+          sha256sum * > SHA256SUMS
+          gh release create mobile-preview-2026-12-04 * -R "$GITHUB_REPOSITORY" --target bf3b83acfcebd10ccff59182b259c1369f6d5759 --prerelease --title 'OMH mobile dashboard preview · December 4, 2026' --notes 'Android debug APK for phone and tablet. The live dashboard requires a reachable Harness backend.'
