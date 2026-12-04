@@ -1,6 +1,10 @@
 package com.openmind.harness;
 
 import android.content.Context;
+import android.content.res.Configuration;
+import android.graphics.Bitmap;
+import android.view.Surface;
+import android.webkit.WebView;
 import android.os.SystemClock;
 import android.widget.TextView;
 
@@ -14,6 +18,10 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 
 import java.io.File;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -320,19 +328,99 @@ public class SmokeTest {
         scenario.close();
     }
 
+    private void assertRotationLayout(ActivityScenario<MainActivity> scenario, boolean landscape) {
+        int expected = landscape ? Configuration.ORIENTATION_LANDSCAPE : Configuration.ORIENTATION_PORTRAIT;
+        long deadline = SystemClock.uptimeMillis() + 10000;
+        while (onActivity(scenario, a -> a.getResources().getConfiguration().orientation) != expected) {
+            if (SystemClock.uptimeMillis() > deadline) {
+                throw new AssertionError("Android never reached the requested orientation: " + expected);
+            }
+            SystemClock.sleep(100);
+        }
+        assertDashboard(scenario);
+        untilHome(scenario, "(() => { "
+                + "const viewport = window.visualViewport; "
+                + "const visible = (selector) => { "
+                + "const el = document.querySelector(selector); if (!el) return false; "
+                + "const r = el.getBoundingClientRect(); "
+                + "return r.width > 0 && r.height > 0 && r.left >= -1 && r.top >= -1 "
+                + "&& r.right <= viewport.width + 1 && r.bottom <= viewport.height + 1; }; "
+                + "return matchMedia('(orientation: " + (landscape ? "landscape" : "portrait") + ")').matches "
+                + "&& document.querySelector('#composer').value === 'Rotation draft' "
+                + "&& visible('header') && visible('#provider') && visible('.settings') "
+                + "&& visible('.composer') && visible('#composer') && visible('button.send') "
+                + "&& (innerWidth >= 700 ? visible('aside') && !visible('.menu-trigger') "
+                + ": !visible('aside') && visible('.menu-trigger')); })()");
+    }
+
+    private void captureRotation(ActivityScenario<MainActivity> scenario, boolean landscape, String stage)
+            throws Exception {
+        CountDownLatch drawn = new CountDownLatch(1);
+        scenario.onActivity(a -> a.openUi.postVisualStateCallback(0, new WebView.VisualStateCallback() {
+            @Override public void onComplete(long requestId) {
+                a.openUi.postOnAnimation(() -> a.openUi.postOnAnimation(drawn::countDown));
+            }
+        }));
+        org.junit.Assert.assertTrue("WebView did not draw after rotation", drawn.await(10, TimeUnit.SECONDS));
+        assertRotationLayout(scenario, landscape);
+        String name = "rotation-" + stage + "-" + (landscape ? "landscape" : "portrait") + ".png";
+        Bitmap frame = InstrumentationRegistry.getInstrumentation().getUiAutomation().takeScreenshot();
+        org.junit.Assert.assertNotNull("Missing emulator frame", frame);
+        try {
+            org.junit.Assert.assertEquals("Screenshot is still in the old orientation",
+                    landscape, frame.getWidth() > frame.getHeight());
+            HttpURLConnection upload = (HttpURLConnection) new URL(MOCK_URL + "/upload?file=" + name).openConnection();
+            try {
+                upload.setConnectTimeout(10000);
+                upload.setReadTimeout(10000);
+                upload.setRequestMethod("POST");
+                upload.setDoOutput(true);
+                upload.setRequestProperty("Content-Type", "application/octet-stream");
+                java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+                org.junit.Assert.assertTrue(frame.compress(Bitmap.CompressFormat.PNG, 100, bytes));
+                upload.setFixedLengthStreamingMode(bytes.size());
+                try (java.io.OutputStream out = upload.getOutputStream()) {
+                    bytes.writeTo(out);
+                }
+                org.junit.Assert.assertEquals("Could not upload " + name, 200, upload.getResponseCode());
+            } finally {
+                upload.disconnect();
+            }
+        } finally {
+            frame.recycle();
+        }
+    }
+
     @Test
     public void screenRotation() throws Exception {
-        try (ActivityScenario<MainActivity> scenario =
-                     ActivityScenario.launch(MainActivity.class)) {
-            assertDashboard(scenario);
-            // Rotate to landscape; the dashboard must survive.
-            device.setOrientationLeft();
-            assertDashboard(scenario);
-            screenshot("06-rotated-landscape");
-            // Rotate back to portrait; still intact, no crash.
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
             device.setOrientationNatural();
-            assertDashboard(scenario);
-            screenshot("07-rotated-portrait");
+            try {
+                assertDashboard(scenario);
+                // Pixel Tablet's natural orientation is landscape, unlike the Pixel phone.
+                // Display rotation, not the assumption that ROTATION_0 means portrait,
+                // determines which direction each device will turn.
+                untilHome(scenario, "(() => { const t = document.querySelector('#composer'); "
+                        + "Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(t,'Rotation draft'); "
+                        + "t.dispatchEvent(new Event('input', {bubbles:true})); return true })()");
+                boolean naturalLandscape = onActivity(scenario, a -> {
+                    int rotation = a.getWindowManager().getDefaultDisplay().getRotation();
+                    boolean landscape = a.getResources().getConfiguration().orientation
+                            == Configuration.ORIENTATION_LANDSCAPE;
+                    return (rotation == Surface.ROTATION_0 || rotation == Surface.ROTATION_180)
+                            ? landscape : !landscape;
+                });
+                assertRotationLayout(scenario, naturalLandscape);
+                captureRotation(scenario, naturalLandscape, "start");
+                device.setOrientationLeft();
+                assertRotationLayout(scenario, !naturalLandscape);
+                captureRotation(scenario, !naturalLandscape, "turned");
+                device.setOrientationNatural();
+                assertRotationLayout(scenario, naturalLandscape);
+                captureRotation(scenario, naturalLandscape, "returned");
+            } finally {
+                device.unfreezeRotation();
+            }
         }
     }
 }
