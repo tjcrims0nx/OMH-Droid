@@ -51,4 +51,4 @@ credentials stay in native chat. Debug builds also accept adb-reversed localhost
 
 ### MCP access
 
-Tap **Settings → MCP access** to start the device MCP server. Its loopback endpoint serves Android version and provider configuration status; authentication uses the temporary bearer token shown on request. Closing the screen stops the server. Use **Connect Harness endpoint** to discover and run the tools of a separate OMH runtime over HTTPS or loopback using its MCP bearer token. Provider API keys are separate.
+Tap **Settings → MCP access** to start the device MCP server. Its loopback endpoint serves Android version and provider configuration status; authentication uses the temporary bearer token shown on request. Closing the screen stops the server. Use **Connect Harness endpoint** to discover and run the tools of a separate OMH runtime over HTTPS or loopback using its MCP bearer token. While paired, clients holding the device token can also call the paired Harness tools through the device endpoint. Select **Use device tools** to disconnect. Provider API keys are separate.

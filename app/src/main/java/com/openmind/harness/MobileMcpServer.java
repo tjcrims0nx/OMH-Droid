@@ -21,6 +21,14 @@ final class MobileMcpServer extends NanoHTTPD {
     private static final int MAX_BODY = 65536;
     private final Context context;
     final String token;
+    // Replaced atomically after the user selects a verified Harness runtime.
+    private volatile McpClient paired;
+
+    void shareHarness(McpClient client) { paired = client; }
+
+    private static boolean harnessTool(String name) {
+        return name.startsWith("omh_") && !name.startsWith("omh_android_") || name.startsWith("omjb_");
+    }
 
     MobileMcpServer(Context context) {
         super("127.0.0.1", 0);
@@ -72,6 +80,7 @@ final class MobileMcpServer extends NanoHTTPD {
     }
 
     JSONObject dispatch(JSONObject request) throws JSONException {
+        McpClient upstream = paired;
         if (!"2.0".equals(request.optString("jsonrpc")) || !(request.opt("method") instanceof String))
             throw new JSONException("Invalid JSON-RPC request");
         if (!request.has("id")) return null;
@@ -91,8 +100,20 @@ final class MobileMcpServer extends NanoHTTPD {
             case "ping":
                 break;
             case "tools/list":
-                result.put("tools",new JSONArray().put(tool("omh_android_status","Read the app version and Android API level."))
-                        .put(tool("omh_android_providers","Read provider configuration status on this device.")));
+                JSONArray list = new JSONArray().put(tool("omh_android_status","Read the app version and Android API level."))
+                        .put(tool("omh_android_providers","Read provider configuration status on this device."));
+                if (upstream != null) {
+                    try {
+                        JSONArray offered = upstream.request("tools/list",new JSONObject()).getJSONArray("tools");
+                        for (int i=0;i<offered.length();i++) {
+                            JSONObject entry=offered.getJSONObject(i);
+                            if (harnessTool(entry.getString("name"))) list.put(entry);
+                        }
+                    } catch (Exception e) {
+                        return envelope.put("error",new JSONObject().put("code",-32603).put("message","Paired Harness unavailable."));
+                    }
+                }
+                result.put("tools",list);
                 break;
             case "tools/call":
                 JSONObject call = request.optJSONObject("params");
@@ -100,6 +121,12 @@ final class MobileMcpServer extends NanoHTTPD {
                 Object args = call == null ? null : call.opt("arguments");
                 Object output;
                 boolean failed = false;
+                if (upstream != null && harnessTool(name)) {
+                    try {
+                        return envelope.put("result",upstream.request("tools/call",call));
+                    } catch (Exception e) { return envelope.put("error",new JSONObject().put("code",-32603)
+                            .put("message","Paired Harness tool failed.")); }
+                }
                 if (args != null && (!(args instanceof JSONObject) || ((JSONObject)args).length() != 0)) {
                     output = "This tool accepts an empty object."; failed = true;
                 } else if ("omh_android_status".equals(name)) {

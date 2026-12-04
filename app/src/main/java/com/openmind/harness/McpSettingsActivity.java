@@ -80,6 +80,7 @@ public final class McpSettingsActivity extends Activity {
     }
     private void load(McpClient next) {
         enabled(false);
+        server.shareHarness(null);
         catalog = new JSONArray();
         tools.setAdapter(null);
         schema.setText("");
@@ -93,8 +94,11 @@ public final class McpSettingsActivity extends Activity {
                 java.util.List<String> names=new java.util.ArrayList<>();
                 for(int i=0;i<list.length();i++) names.add(list.getJSONObject(i).getString("name"));
                 String name=init.getJSONObject("serverInfo").getString("name");
+                if (!"omh-android".equals(name) && !"omh-runtime".equals(name))
+                    throw new java.io.IOException("Unexpected MCP server identity");
                 runOnUiThread(()->{
                     if(closed)return;
+                    if ("omh-runtime".equals(name)) server.shareHarness(next);
                     client=next; catalog=list;
                     tools.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,names));
                     result.setText("Connected to "+name); enabled(true);
@@ -125,7 +129,7 @@ public final class McpSettingsActivity extends Activity {
         EditText url=new EditText(this); url.setHint("HTTPS or loopback MCP endpoint"); fields.addView(url);
         EditText token=new EditText(this); token.setHint("MCP bearer token"); token.setSaveEnabled(false);
         token.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD); fields.addView(token);
-        new AlertDialog.Builder(this).setTitle("Connect Harness endpoint").setView(fields)
+        new AlertDialog.Builder(this).setTitle("Connect Harness endpoint").setMessage("While paired, local clients with the device token can also call this Harness’s tools. Select Use device tools to disconnect.").setView(fields)
                 .setNegativeButton("Cancel",null).setPositiveButton("Connect",(d,w)->{
                     try {load(new McpClient(url.getText().toString(),token.getText().toString()));}
                     catch(IllegalArgumentException e){result.setText("Enter an HTTPS or loopback URL and an MCP token.");}

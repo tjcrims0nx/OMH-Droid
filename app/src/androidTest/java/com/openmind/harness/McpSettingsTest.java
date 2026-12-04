@@ -24,6 +24,15 @@ public class McpSettingsTest {
         JSONObject reply=client.request("tools/call",call);
         assertFalse(reply.getBoolean("isError"));
         assertTrue(new JSONObject(reply.getJSONArray("content").getJSONObject(0).getString("text")).has("taskCount"));
+        try(ActivityScenario<McpSettingsActivity> activity=ActivityScenario.launch(McpSettingsActivity.class)){
+            AtomicReference<MobileMcpServer> device=new AtomicReference<>();
+            activity.onActivity(a->{device.set(a.server); a.server.shareHarness(client);});
+            McpClient plugin=new McpClient(device.get().endpoint(),device.get().token);
+            assertTrue(plugin.request("tools/list",new JSONObject()).getJSONArray("tools").length()>=12);
+            assertFalse(plugin.request("tools/call",call).getBoolean("isError"));
+            device.get().shareHarness(null);
+            assertTrue(plugin.request("tools/call",call).getBoolean("isError"));
+        }
     }
 
     @Test public void onDeviceEndpointAuthenticatesListsAndRunsToolsThenCloses() throws Exception {
