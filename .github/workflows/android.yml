@@ -48,11 +48,27 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+      - uses: actions/checkout@v4
+        with:
+          repository: tjcrims0nx/openmind-harness
+          ref: e0d30121ed18990a298a0f39a805000e1c959155
+          path: harness
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Enable hardware acceleration for Android WebView
+        run: |
+          command -v tesseract || (sudo apt-get update && sudo apt-get install -y tesseract-ocr)
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
+      - name: Build the streaming dashboard fixture
+        working-directory: harness/frontend-next
+        run: npm install --no-audit --no-fund && npm run build
       - name: Phone emulator smoke tests
         uses: reactivecircus/android-emulator-runner@v2
-        env:
-          ANDROID_I_WANT_MY_TCG: 'yes'
         with:
+          emulator-options: -no-window -gpu software -feature -Vulkan -no-snapshot -noaudio -no-boot-anim
+          disable-linux-hw-accel: false
           api-level: 34
           target: default
           arch: x86_64
@@ -61,7 +77,10 @@ jobs:
           script: |
             nohup python3 tests/mock-provider-server.py > mock-server.log 2>&1 & echo $! > mock-server.pid
             for i in $(seq 1 30); do curl -sf http://127.0.0.1:18080/v1/models && break || sleep 1; done
+            adb shell wm size 540x960
+            adb shell wm density 240
             adb logcat -c
+            nohup adb logcat -v threadtime > logcat-raw.txt 2>&1 < /dev/null & echo $! > logcat.pid
             # Wake + unlock the emulator and disable animations so the
             # activity window gains focus for Espresso (TCG is slow).
             adb shell input keyevent KEYCODE_WAKEUP || true
@@ -76,15 +95,16 @@ jobs:
             # and the test reach the mock server without the 10.0.2.2
             # gateway (which refused connections even with the server alive).
             adb reverse tcp:18080 tcp:18080 || true
+            bash tests/start-live-dashboard.sh
             curl -sf http://127.0.0.1:18080/v1/models && echo "mock server alive before tests" || echo "MOCK SERVER NOT ALIVE before tests"
             # Run the tests, but keep going to collect diagnostics even if they fail.
             # Use a flag FILE (not a shell variable): the runner executes each
             # script line as a separate `sh -c`, so variables do not persist.
-            gradle :app:connectedDebugAndroidTest || touch test-failed.flag
+            timeout --kill-after=30s 12m gradle :app:connectedDebugAndroidTest || touch test-failed.flag
             curl -sf http://127.0.0.1:18080/v1/models && echo "mock server alive after tests" || echo "MOCK SERVER NOT ALIVE after tests"
-            adb logcat -d > logcat-raw.txt || true
+            kill "$(cat logcat.pid)" 2>/dev/null || true
             sed 's/omh-test-mock-key/[REDACTED]/g' logcat-raw.txt > logcat.txt
-            adb pull /sdcard/Android/data/com.openmind.harness/files/ ./emulator-screenshots/ || true
+            timeout 10s adb pull /sdcard/Android/data/com.openmind.harness/files/ ./emulator-screenshots/ || true
             kill $(cat mock-server.pid) 2>/dev/null || pkill -f mock-provider-server.py || true
             if grep -q "FATAL EXCEPTION" logcat.txt; then echo "CRASH DETECTED in logcat"; exit 1; fi
             if [ -f test-failed.flag ]; then echo "Tests failed"; exit 1; fi
@@ -100,6 +120,7 @@ jobs:
             uploads/
             logcat.txt
             mock-server.log
+            dashboard-fixture.log
 
   tablet:
     needs: build
@@ -113,11 +134,27 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+      - uses: actions/checkout@v4
+        with:
+          repository: tjcrims0nx/openmind-harness
+          ref: e0d30121ed18990a298a0f39a805000e1c959155
+          path: harness
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Enable hardware acceleration for Android WebView
+        run: |
+          command -v tesseract || (sudo apt-get update && sudo apt-get install -y tesseract-ocr)
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
+      - name: Build the streaming dashboard fixture
+        working-directory: harness/frontend-next
+        run: npm install --no-audit --no-fund && npm run build
       - name: Tablet emulator smoke tests
         uses: reactivecircus/android-emulator-runner@v2
-        env:
-          ANDROID_I_WANT_MY_TCG: 'yes'
         with:
+          emulator-options: -no-window -gpu software -feature -Vulkan -no-snapshot -noaudio -no-boot-anim
+          disable-linux-hw-accel: false
           api-level: 34
           target: default
           arch: x86_64
@@ -126,7 +163,10 @@ jobs:
           script: |
             nohup python3 tests/mock-provider-server.py > mock-server.log 2>&1 & echo $! > mock-server.pid
             for i in $(seq 1 30); do curl -sf http://127.0.0.1:18080/v1/models && break || sleep 1; done
+            adb shell wm size 1280x800
+            adb shell wm density 160
             adb logcat -c
+            nohup adb logcat -v threadtime > logcat-raw.txt 2>&1 < /dev/null & echo $! > logcat.pid
             # Wake + unlock the emulator and disable animations so the
             # activity window gains focus for Espresso (TCG is slow).
             adb shell input keyevent KEYCODE_WAKEUP || true
@@ -141,15 +181,16 @@ jobs:
             # and the test reach the mock server without the 10.0.2.2
             # gateway (which refused connections even with the server alive).
             adb reverse tcp:18080 tcp:18080 || true
+            bash tests/start-live-dashboard.sh
             curl -sf http://127.0.0.1:18080/v1/models && echo "mock server alive before tests" || echo "MOCK SERVER NOT ALIVE before tests"
             # Run the tests, but keep going to collect diagnostics even if they fail.
             # Use a flag FILE (not a shell variable): the runner executes each
             # script line as a separate `sh -c`, so variables do not persist.
-            gradle :app:connectedDebugAndroidTest || touch test-failed.flag
+            timeout --kill-after=30s 12m gradle :app:connectedDebugAndroidTest || touch test-failed.flag
             curl -sf http://127.0.0.1:18080/v1/models && echo "mock server alive after tests" || echo "MOCK SERVER NOT ALIVE after tests"
-            adb logcat -d > logcat-raw.txt || true
+            kill "$(cat logcat.pid)" 2>/dev/null || true
             sed 's/omh-test-mock-key/[REDACTED]/g' logcat-raw.txt > logcat.txt
-            adb pull /sdcard/Android/data/com.openmind.harness/files/ ./emulator-screenshots/ || true
+            timeout 10s adb pull /sdcard/Android/data/com.openmind.harness/files/ ./emulator-screenshots/ || true
             kill $(cat mock-server.pid) 2>/dev/null || pkill -f mock-provider-server.py || true
             if grep -q "FATAL EXCEPTION" logcat.txt; then echo "CRASH DETECTED in logcat"; exit 1; fi
             if [ -f test-failed.flag ]; then echo "Tests failed"; exit 1; fi
@@ -165,3 +206,4 @@ jobs:
             uploads/
             logcat.txt
             mock-server.log
+            dashboard-fixture.log

@@ -41,3 +41,14 @@ The native OpenUI interface (Kotlin + Jetpack Compose, Material 3, black/neon-pu
 ### Read-only harness discovery
 
 Tap **Check runtime**, enter the HTTPS base address of your OMH gateway and its dedicated discovery token, then tap **Check**. The client reads the v1 readiness and capabilities endpoints. The token is used for that check and is not saved. Discovery grants no access to tasks, files or chat providers.
+
+**Live dashboard** opens a running harness's OpenUI dashboard inside the app.
+For a harness running on the device (for example in Termux), enter its exact
+loopback address and port, such as `http://127.0.0.1:4177`. For a remote
+OpenUI dashboard, use HTTPS and connect with its dashboard token when prompted.
+The harness supplies the models and streams the components. Native provider
+credentials stay in native chat. Debug builds also accept adb-reversed localhost HTTP.
+
+### MCP access
+
+Tap **Settings → MCP access** to start the device MCP server. Its loopback endpoint serves Android version and provider configuration status; authentication uses the temporary bearer token shown on request. Closing the screen stops the server. Use **Connect Harness endpoint** to discover and run the tools of a separate OMH runtime over HTTPS or loopback using its MCP bearer token. While paired, clients holding the device token can also call the paired Harness tools through the device endpoint. Select **Use device tools** to disconnect. Provider API keys are separate.
