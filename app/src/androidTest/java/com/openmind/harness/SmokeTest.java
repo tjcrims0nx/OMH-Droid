@@ -353,6 +353,52 @@ public class SmokeTest {
                 + ": !visible('aside') && visible('.menu-trigger')); })()");
     }
 
+    private Bitmap settledRotationFrame(ActivityScenario<MainActivity> scenario, boolean landscape)
+            throws Exception {
+        long deadline = SystemClock.uptimeMillis() + 20000;
+        do {
+            java.util.concurrent.ArrayBlockingQueue<android.graphics.Point> point =
+                    new java.util.concurrent.ArrayBlockingQueue<>(1);
+            scenario.onActivity(a -> {
+                WebView web = a.openUi;
+                int[] location = new int[2];
+                web.getLocationOnScreen(location);
+                int width = web.getWidth();
+                web.evaluateJavascript("(() => { const b = document.querySelector('button.send'); "
+                        + "if (!b || b.disabled) return null; const r = b.getBoundingClientRect(); "
+                        + "return [(r.left + r.width * .24) / innerWidth, "
+                        + "(r.top + r.height * .28) / innerWidth]; })()", value -> {
+                    try {
+                        org.json.JSONArray position = new org.json.JSONArray(value);
+                        point.offer(new android.graphics.Point(location[0] + (int) (width * position.getDouble(0)),
+                                location[1] + (int) (width * position.getDouble(1))));
+                    } catch (org.json.JSONException ignored) {
+                        point.offer(new android.graphics.Point(-1, -1));
+                    }
+                });
+            });
+            android.graphics.Point p = point.poll(3, TimeUnit.SECONDS);
+            Bitmap frame = InstrumentationRegistry.getInstrumentation().getUiAutomation().takeScreenshot();
+            if (frame != null) {
+                if (p != null && p.x >= 0 && p.y >= 0
+                        && p.x < frame.getWidth() && p.y < frame.getHeight()
+                        && landscape == (frame.getWidth() > frame.getHeight())) {
+                    // The enabled send button is #651a90. Require its filled pixels at the
+                    // new viewport position, not just an orientation-correct screenshot size.
+                    int pixel = frame.getPixel(p.x, p.y);
+                    if (Math.abs(android.graphics.Color.red(pixel) - 101) < 12
+                            && Math.abs(android.graphics.Color.green(pixel) - 26) < 12
+                            && Math.abs(android.graphics.Color.blue(pixel) - 144) < 12) {
+                        return frame;
+                    }
+                }
+                frame.recycle();
+            }
+            SystemClock.sleep(250);
+        } while (SystemClock.uptimeMillis() < deadline);
+        throw new AssertionError("Send button never appeared at its expected position in the emulator framebuffer");
+    }
+
     private void captureRotation(ActivityScenario<MainActivity> scenario, boolean landscape, String stage)
             throws Exception {
         CountDownLatch drawn = new CountDownLatch(1);
@@ -364,8 +410,7 @@ public class SmokeTest {
         org.junit.Assert.assertTrue("WebView did not draw after rotation", drawn.await(10, TimeUnit.SECONDS));
         assertRotationLayout(scenario, landscape);
         String name = "rotation-" + stage + "-" + (landscape ? "landscape" : "portrait") + ".png";
-        Bitmap frame = InstrumentationRegistry.getInstrumentation().getUiAutomation().takeScreenshot();
-        org.junit.Assert.assertNotNull("Missing emulator frame", frame);
+        Bitmap frame = settledRotationFrame(scenario, landscape);
         try {
             org.junit.Assert.assertEquals("Screenshot is still in the old orientation",
                     landscape, frame.getWidth() > frame.getHeight());
