@@ -48,3 +48,7 @@ loopback address and port, such as `http://127.0.0.1:4177`. For a remote
 OpenUI dashboard, use HTTPS and connect with its dashboard token when prompted.
 The harness supplies the models and streams the components. Native provider
 credentials stay in native chat. Debug builds also accept adb-reversed localhost HTTP.
+
+### MCP access
+
+Tap **Settings → MCP access** to start the device MCP server. Its loopback endpoint serves Android version and provider configuration status; authentication uses the temporary bearer token shown on request. Closing the screen stops the server. Use **Connect Harness endpoint** to discover and run the tools of a separate OMH runtime over HTTPS or loopback using its MCP bearer token. Provider API keys are separate.
