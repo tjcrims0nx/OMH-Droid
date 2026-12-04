@@ -1,0 +1,45 @@
+:root{color-scheme:dark;font:16px/1.45 system-ui,sans-serif;color:#f6f0fa;background:#0b080e;--bg:#0b080e;--panel:#15101b;--purple:#c343fc;--edge:#40234e;--muted:#ad9bb9;--accent:#651a90}
+*,*::before,*::after{box-sizing:border-box}
+body{margin:0}button,textarea,select{font:inherit;color:inherit}button{cursor:pointer}button:disabled{cursor:default;opacity:.45}
+button:focus-visible,textarea:focus-visible,select:focus-visible{outline:2px solid #d274ff;outline-offset:2px}
+.shell{display:flex;height:100vh;height:100dvh;overflow:hidden;background:radial-gradient(ellipse at 10% 100%,#150b20 0,transparent 48%),var(--bg)}
+main{display:flex;flex:1;min-width:0;min-height:0;flex-direction:column;position:relative}
+header{min-height:68px;display:flex;gap:9px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--edge)}
+.brand{width:34px;height:34px;flex:none;filter:drop-shadow(0 0 6px #a62bec55)}
+.brand-title{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:clamp(1rem,2.5vw,1.25rem)}
+select{background:#130d19;border:1px solid var(--edge);border-radius:13px;min-height:44px;min-width:0;max-width:47%;padding:0 8px;font-size:.9rem}
+.icon,.nav{border:0;background:transparent;color:inherit}
+.icon{display:inline-grid;place-items:center;min-width:44px;min-height:44px;padding:0;flex:none;border-radius:12px}
+.settings{border:1px solid var(--edge)}
+aside{display:none;min-width:0;overflow:auto}
+.side-brand{display:flex;align-items:center;gap:12px;padding:8px 0 18px}
+.side-brand strong{flex:1;line-height:1.18}
+.new-chat,.send{font-family:inherit!important;color:white!important}
+button.new-chat{display:flex;width:100%;justify-content:center;gap:8px;min-height:46px;background:#451163!important;border:1px solid #aa3beb!important;border-radius:14px!important}
+.nav{display:flex;gap:10px;align-items:center;width:100%;text-align:left;min-height:44px;padding:8px 10px;border-radius:11px;margin-top:5px}
+.nav.current,.nav[aria-current=true]{background:#251233;color:#da6bff}
+.recents{border-top:1px solid var(--edge);margin-top:14px;padding-top:8px;color:var(--muted)}
+.recents p{margin:4px 10px;font-size:.86rem}.recent span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.popover{position:absolute;z-index:1;top:64px;left:10px;width:min(265px,calc(100% - 20px));max-height:calc(100% - 76px);overflow:auto;background:#1b1025;border:1px solid var(--edge);padding:10px;border-radius:16px;box-shadow:0 8px 24px #0009}
+.conversation{flex:1;min-height:0;overflow:auto;padding:14px 12px;overscroll-behavior:contain}
+.hero{display:grid;place-items:center;place-content:center;min-height:100%;text-align:center;padding:12px}
+.hero h1{font-size:clamp(1.48rem,4vw,2.25rem);line-height:1.15;margin:18px 0 8px}.hero p,.busy,.status{color:var(--muted)}
+.halo{display:grid;place-items:center;width:72px;height:72px;border-radius:23px;background:#21102e;box-shadow:0 0 42px #8715b455}
+.halo .brand{width:48px;height:48px}
+article{display:flex;gap:10px;align-items:flex-start;margin:0 auto 15px;max-width:960px}
+article.user{justify-content:flex-end;color:#cbb4d8}
+.bubble{margin:0;padding:11px 14px;white-space:pre-wrap;overflow-wrap:anywhere;color:#f6f0fa;background:#17111d;border:1px solid #2c1837;border-radius:16px;min-width:0;max-width:calc(100% - 42px)}
+.user .bubble{background:#271336;border-color:#3a1b4b}
+.busy,.status{margin:2px 16px;font-size:.85rem}
+.composer{display:flex;align-items:flex-end;gap:8px;margin:6px clamp(8px,3vw,24px) 10px;padding:5px 6px 5px 10px;border:1px solid #663285;border-radius:19px;background:#18101f}
+textarea{flex:1;min-width:0;resize:none;border:0;background:transparent;padding:11px 3px;min-height:44px;max-height:120px}
+textarea::placeholder{color:#a594b1}
+button.send{width:44px;min-width:44px;height:44px;border-radius:13px!important;background:var(--accent)!important;border:1px solid #8d2eb7!important;display:grid;place-items:center;padding:0}
+@media(max-width:460px){header>.brand{display:none}.brand-title{font-size:.9rem}header{gap:5px;padding-inline:6px}.wide-break{display:none}}
+@media(min-width:700px){
+  .shell:not(.collapsed) aside{display:block;width:clamp(190px,26%,300px);padding:18px 13px;border-right:1px solid var(--edge)}
+  .shell:not(.collapsed) .menu-trigger,.popover{display:none}
+  header{padding-inline:20px}
+  .conversation{padding:20px 24px}
+  .composer{margin-bottom:15px}
+}

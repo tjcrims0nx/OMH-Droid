@@ -119,25 +119,33 @@ public class SmokeTest {
         return out.get();
     }
 
-    /** Assert the dashboard view hierarchy exists with the right title. */
+    /** Poll the real launch WebView rather than the detached fallback controls. */
+    private void untilHome(ActivityScenario<MainActivity> scenario, String expression) {
+        long end = SystemClock.uptimeMillis() + 25000;
+        do {
+            java.util.concurrent.ArrayBlockingQueue<String> result = new java.util.concurrent.ArrayBlockingQueue<>(1);
+            scenario.onActivity(a -> {
+                OpenUiHome home = a.openUi;
+                if (home == null) result.offer("fallback");
+                else home.evaluateJavascript(expression, answer -> result.offer(answer == null ? "null" : answer));
+            });
+            try {
+                String answer = result.poll(3, java.util.concurrent.TimeUnit.SECONDS);
+                if ("true".equals(answer)) return;
+                if ("fallback".equals(answer)) throw new AssertionError("OpenUI used the native fallback");
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new AssertionError(e);
+            }
+            SystemClock.sleep(100);
+        } while (SystemClock.uptimeMillis() < end);
+        throw new AssertionError("OpenUI did not reach: " + expression);
+    }
+
     private void assertDashboard(ActivityScenario<MainActivity> scenario) {
-        onActivity(scenario, a -> {
-            if (a.root == null || a.composer == null || a.send == null || a.provider == null) {
-                throw new AssertionError("Dashboard views missing (root/composer/send/provider)");
-            }
-            if (a.root.getChildCount() == 0) {
-                throw new AssertionError("Dashboard root has no children");
-            }
-            Object first = a.root.getChildAt(0);
-            if (!(first instanceof TextView)) {
-                throw new AssertionError("Dashboard first child is not the title TextView");
-            }
-            String title = ((TextView) first).getText().toString();
-            if (!"OPENMIND / HARNESS".equals(title)) {
-                throw new AssertionError("Dashboard title wrong: " + title);
-            }
-            return null;
-        });
+        untilHome(scenario, "location.href.endsWith('/index.html') && !!document.querySelector('#composer') "
+                + "&& document.querySelectorAll('#provider option').length === 2 "
+                + "&& getComputedStyle(document.querySelector('aside')).display === (innerWidth >= 700 ? 'block' : 'none')");
     }
 
     /**
@@ -228,6 +236,27 @@ public class SmokeTest {
             sendMessage(scenario, "Hello mock OpenAI");
             waitForHistory(scenario, "mock openai reply", 30000);
             screenshot("03-openai-reply");
+        }
+    }
+
+    @Test
+    public void openUiLaunchSendsThroughBridgeAndKeepsChatsSeparate() {
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            assertDashboard(scenario);
+            configureProvider(scenario, MOCK_URL, "mock-openai-model", MOCK_KEY);
+            untilHome(scenario, "(() => { const t = document.querySelector('#composer'); "
+                    + "Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(t,'Hello OpenUI'); "
+                    + "t.dispatchEvent(new Event('input', {bubbles:true})); return true })()");
+            untilHome(scenario, "(() => { const b = document.querySelector('button[aria-label=Send]'); "
+                    + "if (b.disabled) return false; b.click(); return true })()");
+            untilHome(scenario, "document.querySelector('.assistant .bubble')?.textContent.includes('mock openai reply') "
+                    + "&& document.querySelector('#composer').value === ''");
+            screenshot("08-openui-native-launch-reply");
+            untilHome(scenario, "(() => { const menu = document.querySelector('.menu-trigger'); "
+                    + "if (innerWidth < 700 && menu.getAttribute('aria-expanded') !== 'true') menu.click(); "
+                    + "const b = Array.from(document.querySelectorAll('.new-chat')).find(x => x.offsetWidth > 0); "
+                    + "if (!b || b.disabled) return false; b.click(); return true })()");
+            untilHome(scenario, "!!document.querySelector('.hero') && !document.querySelector('.bubble')");
         }
     }
 

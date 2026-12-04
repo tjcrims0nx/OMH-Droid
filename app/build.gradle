@@ -12,3 +12,23 @@ dependencies {
  androidTestImplementation 'androidx.test:rules:1.6.1'
  androidTestImplementation 'androidx.test.uiautomator:uiautomator:2.3.0'
 }
+
+// Always package the pinned UI; never require an external dashboard to show the home screen.
+def homeProject = rootProject.layout.projectDirectory.dir('mobile-openui')
+def generatedHome = layout.buildDirectory.dir('generated/openui/assets')
+def installHome = tasks.register('installOpenUi', Exec) {
+    workingDir homeProject.asFile
+    inputs.files(homeProject.file('package.json'), homeProject.file('package-lock.json'))
+    outputs.file(homeProject.file('node_modules/.package-lock.json'))
+    commandLine 'npm', 'ci', '--no-audit', '--no-fund'
+}
+def bundleHome = tasks.register('bundleOpenUi', Exec) {
+    dependsOn installHome
+    workingDir homeProject.asFile
+    inputs.files(fileTree(homeProject.asFile) { exclude 'node_modules/**', 'dist/**' })
+    outputs.dir(generatedHome.map { it.dir('openui') })
+    commandLine 'npm', 'run', 'build', '--', '--outDir',
+        generatedHome.get().dir('openui').asFile.absolutePath, '--emptyOutDir'
+}
+android.sourceSets.main.assets.srcDir(generatedHome)
+tasks.named('preBuild').configure { dependsOn bundleHome }

@@ -5,3 +5,6 @@ app/build/
 local.properties
 *.iml
 .idea/
+
+/mobile-openui/node_modules/
+/mobile-openui/dist/
