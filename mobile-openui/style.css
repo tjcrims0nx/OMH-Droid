@@ -7,6 +7,7 @@ main{display:flex;flex:1;min-width:0;min-height:0;flex-direction:column;position
 header{min-height:68px;display:flex;gap:9px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--edge)}
 .brand{width:34px;height:34px;flex:none;filter:drop-shadow(0 0 6px #a62bec55)}
 .brand-title{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:clamp(1rem,2.5vw,1.25rem)}
+.brand-title abbr{display:none;text-decoration:none}
 select{background:#130d19;border:1px solid var(--edge);border-radius:13px;min-height:44px;min-width:0;max-width:47%;padding:0 8px;font-size:.9rem}
 .icon,.nav{border:0;background:transparent;color:inherit}
 .icon{display:inline-grid;place-items:center;min-width:44px;min-height:44px;padding:0;flex:none;border-radius:12px}
@@ -35,7 +36,7 @@ article.user{justify-content:flex-end;color:#cbb4d8}
 textarea{flex:1;min-width:0;resize:none;border:0;background:transparent;padding:11px 3px;min-height:44px;max-height:120px}
 textarea::placeholder{color:#a594b1}
 button.send{width:44px;min-width:44px;height:44px;border-radius:13px!important;background:var(--accent)!important;border:1px solid #8d2eb7!important;display:grid;place-items:center;padding:0}
-@media(max-width:460px){header>.brand{display:none}.brand-title{font-size:.9rem}header{gap:5px;padding-inline:6px}.wide-break{display:none}}
+@media(max-width:460px){header>.brand{width:27px;height:27px}.brand-title span{display:none}.brand-title abbr{display:inline}.brand-title{font-size:.85rem}header{gap:5px;padding-inline:6px}select{font-size:.81rem}.wide-break{display:none}}
 @media(min-width:700px){
   .shell:not(.collapsed) aside{display:block;width:clamp(190px,26%,300px);padding:18px 13px;border-right:1px solid var(--edge)}
   .shell:not(.collapsed) .menu-trigger,.popover{display:none}

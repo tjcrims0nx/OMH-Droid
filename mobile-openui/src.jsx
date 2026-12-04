@@ -24,7 +24,7 @@ function Icon({ name, size = 20 }) {
     menu: <><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></>,
     collapse: <path d="m14 7-5 5 5 5m5-10-5 5 5 5"/>,
     plus: <path d="M12 5v14M5 12h14"/>,
-    settings: <><circle cx="12" cy="12" r="3"/><path d="M12 3v3m0 12v3M3 12h3m12 0h3M5.6 5.6l2.1 2.1m8.6 8.6 2.1 2.1m0-12.8-2.1 2.1m-8.6 8.6-2.1 2.1"/></>,
+    settings: <><path d="m10 3-.5 2.5-2 .9-2.2-1.1-2 2 1.1 2.2-.9 2L1 12l.5 2.7 2.5.5.9 2-1.1 2.2 2 2 2.2-1.1 2 .9.5 2.3h3l.5-2.3 2-.9 2.2 1.1 2-2-1.1-2.2.9-2 2.5-.5.5-2.7-2.5-.5-.9-2 1.1-2.2-2-2-2.2 1.1-2-.9L14 3z" transform="translate(2 1) scale(.84)"/><circle cx="12" cy="12" r="3"/></>,
     send: <path d="m3 10 18-7-7 18-3-8-8-3Zm8 3 5-5"/>,
     chat: <path d="M21 11.5a9 7.5 0 0 1-9 7.5 10 10 0 0 1-3.6-.7L4 20l1.5-4.1A6.8 6.8 0 0 1 3 11.5a9 7.5 0 0 1 18 0Z"/>,
     live: <path d="M3 10v4m4-7v10m5-13v16m5-13v10m4-7v4"/>,
@@ -63,7 +63,9 @@ function App() {
     if (scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight;
   }, [data.messages.length, data.activeChat, data.busy]);
   useEffect(() => {
-    if (input.current) input.current.style.height = Math.min(input.current.scrollHeight, 120) + 'px';
+    if (!input.current) return;
+    input.current.style.height = 'auto';
+    input.current.style.height = Math.min(input.current.scrollHeight, 120) + 'px';
   }, [draft]);
   function nav(type, payload) {
     setMenu(false);
@@ -75,7 +77,7 @@ function App() {
     <button className="nav" onClick={() => nav('dashboard')}><Icon name="live"/>Live dashboard</button>
     <button className="nav" onClick={() => nav('runtime')}><Icon name="runtime"/>Check runtime</button>
     <button className="nav" onClick={() => nav('settings')}><Icon name="settings"/>Settings</button>
-    {data.chats.length > 0 && <div className="recents"><p>Recent chats</p>{data.chats.map((chat, index) =>
+    {data.chats.some(Boolean) && <div className="recents"><p>Recent chats</p>{data.chats.map((chat, index) => chat &&
       <button key={index} className="nav recent" aria-current={index === data.activeChat ? 'true' : undefined}
         disabled={data.busy} onClick={() => { if (index !== data.activeChat) nav('chat', { index }); else setMenu(false); }}>
         <Icon name="chat"/><span>{chat}</span>
@@ -94,7 +96,7 @@ function App() {
           onClick={() => { if (matchMedia('(min-width: 700px)').matches && !sidebar) setSidebar(true); else setMenu(!menu); }}>
           <Icon name="menu"/>
         </button>
-        <Brand/><strong className="brand-title">{title}</strong>
+        <Brand/><strong className="brand-title"><span>{title}</span><abbr title={title}>OMH</abbr></strong>
         <select id="provider" aria-label="Provider" disabled={!data.ready || data.busy} value={data.selected}
           onChange={event => action('provider', { index: Number(event.target.value) })}>
           {data.providers.map((name, index) => <option value={index} key={name}>{name}</option>)}

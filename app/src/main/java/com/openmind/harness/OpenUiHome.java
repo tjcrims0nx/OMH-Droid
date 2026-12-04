@@ -20,12 +20,14 @@ import org.json.JSONObject;
 final class OpenUiHome extends WebView {
     private static final Uri ORIGIN = Uri.parse("https://appassets.androidplatform.net");
     static final String HOME = ORIGIN + "/index.html";
+    private final MainActivity owner;
     private WebMessagePort nativePort;
     private boolean disposed;
     private boolean ready;
 
     OpenUiHome(MainActivity owner) {
         super(owner);
+        this.owner = owner;
         setBackgroundColor(0xff0b080e);
         getSettings().setJavaScriptEnabled(true);
         getSettings().setAllowFileAccess(false);
@@ -38,7 +40,7 @@ final class OpenUiHome extends WebView {
                         || !ORIGIN.getEncodedAuthority().equals(uri.getEncodedAuthority()) || path == null
                         || uri.getEncodedQuery() != null
                         || (request.isForMainFrame() && !"/index.html".equals(path))
-                        || (!"/index.html".equals(path) && !path.matches("/assets/[A-Za-z0-9_.-]+"))) {
+                        || (!"/index.html".equals(path) && !path.matches("/assets/[A-Za-z0-9][A-Za-z0-9_.-]*[.](js|css|woff2|svg)"))) {
                     return denied();
                 }
                 String mime = path.endsWith(".js") ? "application/javascript"
@@ -91,7 +93,7 @@ final class OpenUiHome extends WebView {
     void start() {
         loadUrl(HOME);
         postDelayed(() -> {
-            if (!disposed && !ready) ((MainActivity) getContext()).useNativeFallback();
+            if (!disposed && !ready) owner.useNativeFallback();
         }, 20000);
     }
 

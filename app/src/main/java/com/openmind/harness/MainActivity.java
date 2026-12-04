@@ -137,7 +137,7 @@ public class MainActivity extends Activity {
    for (int i = 0; i < chats.length(); i++) {
     JSONArray thread = chats.optJSONArray(i);
     JSONObject first = thread == null ? null : thread.optJSONObject(0);
-    String title = first == null ? "New chat" : first.optString("content", "").trim();
+    String title = first == null ? "" : first.optString("content", "").trim();
     titles.put(title.length() > 54 ? title.substring(0, 54) + "…" : title);
    }
    openUi.publish(new JSONObject()
