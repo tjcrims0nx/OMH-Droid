@@ -1,6 +1,10 @@
 package com.openmind.harness;
 
 import android.content.Context;
+import android.content.res.Configuration;
+import android.graphics.Bitmap;
+import android.view.Surface;
+import android.webkit.WebView;
 import android.os.SystemClock;
 import android.widget.TextView;
 
@@ -14,6 +18,10 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 
 import java.io.File;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -119,25 +127,33 @@ public class SmokeTest {
         return out.get();
     }
 
-    /** Assert the dashboard view hierarchy exists with the right title. */
+    /** Poll the real launch WebView rather than the detached fallback controls. */
+    private void untilHome(ActivityScenario<MainActivity> scenario, String expression) {
+        long end = SystemClock.uptimeMillis() + 25000;
+        do {
+            java.util.concurrent.ArrayBlockingQueue<String> result = new java.util.concurrent.ArrayBlockingQueue<>(1);
+            scenario.onActivity(a -> {
+                OpenUiHome home = a.openUi;
+                if (home == null) result.offer("fallback");
+                else home.evaluateJavascript(expression, answer -> result.offer(answer == null ? "null" : answer));
+            });
+            try {
+                String answer = result.poll(3, java.util.concurrent.TimeUnit.SECONDS);
+                if ("true".equals(answer)) return;
+                if ("fallback".equals(answer)) throw new AssertionError("OpenUI used the native fallback");
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new AssertionError(e);
+            }
+            SystemClock.sleep(100);
+        } while (SystemClock.uptimeMillis() < end);
+        throw new AssertionError("OpenUI did not reach: " + expression);
+    }
+
     private void assertDashboard(ActivityScenario<MainActivity> scenario) {
-        onActivity(scenario, a -> {
-            if (a.root == null || a.composer == null || a.send == null || a.provider == null) {
-                throw new AssertionError("Dashboard views missing (root/composer/send/provider)");
-            }
-            if (a.root.getChildCount() == 0) {
-                throw new AssertionError("Dashboard root has no children");
-            }
-            Object first = a.root.getChildAt(0);
-            if (!(first instanceof TextView)) {
-                throw new AssertionError("Dashboard first child is not the title TextView");
-            }
-            String title = ((TextView) first).getText().toString();
-            if (!"OPENMIND / HARNESS".equals(title)) {
-                throw new AssertionError("Dashboard title wrong: " + title);
-            }
-            return null;
-        });
+        untilHome(scenario, "location.href.endsWith('/index.html') && !!document.querySelector('#composer') "
+                + "&& document.querySelectorAll('#provider option').length === 2 "
+                + "&& getComputedStyle(document.querySelector('aside')).display === (innerWidth >= 700 ? 'block' : 'none')");
     }
 
     /**
@@ -232,6 +248,27 @@ public class SmokeTest {
     }
 
     @Test
+    public void openUiLaunchSendsThroughBridgeAndKeepsChatsSeparate() {
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            assertDashboard(scenario);
+            configureProvider(scenario, MOCK_URL, "mock-openai-model", MOCK_KEY);
+            untilHome(scenario, "(() => { const t = document.querySelector('#composer'); "
+                    + "Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(t,'Hello OpenUI'); "
+                    + "t.dispatchEvent(new Event('input', {bubbles:true})); return true })()");
+            untilHome(scenario, "(() => { const b = document.querySelector('button[aria-label=Send]'); "
+                    + "if (b.disabled) return false; b.click(); return true })()");
+            untilHome(scenario, "document.querySelector('.assistant .bubble')?.textContent.includes('mock openai reply') "
+                    + "&& document.querySelector('#composer').value === ''");
+            screenshot("08-openui-native-launch-reply");
+            untilHome(scenario, "(() => { const menu = document.querySelector('.menu-trigger'); "
+                    + "if (innerWidth < 700 && menu.getAttribute('aria-expanded') !== 'true') menu.click(); "
+                    + "const b = Array.from(document.querySelectorAll('.new-chat')).find(x => x.offsetWidth > 0); "
+                    + "if (!b || b.disabled) return false; b.click(); return true })()");
+            untilHome(scenario, "!!document.querySelector('.hero') && !document.querySelector('.bubble')");
+        }
+    }
+
+    @Test
     public void providerConfigurationAndMockAnthropicReply() {
         try (ActivityScenario<MainActivity> scenario =
                      ActivityScenario.launch(MainActivity.class)) {
@@ -291,19 +328,144 @@ public class SmokeTest {
         scenario.close();
     }
 
+    private void assertRotationLayout(ActivityScenario<MainActivity> scenario, boolean landscape) {
+        int expected = landscape ? Configuration.ORIENTATION_LANDSCAPE : Configuration.ORIENTATION_PORTRAIT;
+        long deadline = SystemClock.uptimeMillis() + 10000;
+        while (onActivity(scenario, a -> a.getResources().getConfiguration().orientation) != expected) {
+            if (SystemClock.uptimeMillis() > deadline) {
+                throw new AssertionError("Android never reached the requested orientation: " + expected);
+            }
+            SystemClock.sleep(100);
+        }
+        assertDashboard(scenario);
+        untilHome(scenario, "(() => { "
+                + "const viewport = window.visualViewport; "
+                + "const visible = (selector) => { "
+                + "const el = document.querySelector(selector); if (!el) return false; "
+                + "const r = el.getBoundingClientRect(); "
+                + "return r.width > 0 && r.height > 0 && r.left >= -1 && r.top >= -1 "
+                + "&& r.right <= viewport.width + 1 && r.bottom <= viewport.height + 1; }; "
+                + "return matchMedia('(orientation: " + (landscape ? "landscape" : "portrait") + ")').matches "
+                + "&& document.querySelector('#composer').value === 'Rotation draft' "
+                + "&& visible('header') && visible('#provider') && visible('.settings') "
+                + "&& visible('.composer') && visible('#composer') && visible('button.send') "
+                + "&& (innerWidth >= 700 ? visible('aside') && !visible('.menu-trigger') "
+                + ": !visible('aside') && visible('.menu-trigger')); })()");
+    }
+
+    private Bitmap settledRotationFrame(ActivityScenario<MainActivity> scenario, boolean landscape)
+            throws Exception {
+        long deadline = SystemClock.uptimeMillis() + 20000;
+        do {
+            java.util.concurrent.ArrayBlockingQueue<android.graphics.Point> point =
+                    new java.util.concurrent.ArrayBlockingQueue<>(1);
+            scenario.onActivity(a -> {
+                WebView web = a.openUi;
+                int[] location = new int[2];
+                web.getLocationOnScreen(location);
+                int width = web.getWidth();
+                web.evaluateJavascript("(() => { const b = document.querySelector('button.send'); "
+                        + "if (!b || b.disabled) return null; const r = b.getBoundingClientRect(); "
+                        + "return [(r.left + r.width * .24) / innerWidth, "
+                        + "(r.top + r.height * .28) / innerWidth]; })()", value -> {
+                    try {
+                        org.json.JSONArray position = new org.json.JSONArray(value);
+                        point.offer(new android.graphics.Point(location[0] + (int) (width * position.getDouble(0)),
+                                location[1] + (int) (width * position.getDouble(1))));
+                    } catch (org.json.JSONException ignored) {
+                        point.offer(new android.graphics.Point(-1, -1));
+                    }
+                });
+            });
+            android.graphics.Point p = point.poll(3, TimeUnit.SECONDS);
+            Bitmap frame = InstrumentationRegistry.getInstrumentation().getUiAutomation().takeScreenshot();
+            if (frame != null) {
+                if (p != null && p.x >= 0 && p.y >= 0
+                        && p.x < frame.getWidth() && p.y < frame.getHeight()
+                        && landscape == (frame.getWidth() > frame.getHeight())) {
+                    // The enabled send button is #651a90. Require its filled pixels at the
+                    // new viewport position, not just an orientation-correct screenshot size.
+                    int pixel = frame.getPixel(p.x, p.y);
+                    if (Math.abs(android.graphics.Color.red(pixel) - 101) < 12
+                            && Math.abs(android.graphics.Color.green(pixel) - 26) < 12
+                            && Math.abs(android.graphics.Color.blue(pixel) - 144) < 12) {
+                        return frame;
+                    }
+                }
+                frame.recycle();
+            }
+            SystemClock.sleep(250);
+        } while (SystemClock.uptimeMillis() < deadline);
+        throw new AssertionError("Send button never appeared at its expected position in the emulator framebuffer");
+    }
+
+    private void captureRotation(ActivityScenario<MainActivity> scenario, boolean landscape, String stage)
+            throws Exception {
+        CountDownLatch drawn = new CountDownLatch(1);
+        scenario.onActivity(a -> a.openUi.postVisualStateCallback(0, new WebView.VisualStateCallback() {
+            @Override public void onComplete(long requestId) {
+                a.openUi.postOnAnimation(() -> a.openUi.postOnAnimation(drawn::countDown));
+            }
+        }));
+        org.junit.Assert.assertTrue("WebView did not draw after rotation", drawn.await(10, TimeUnit.SECONDS));
+        assertRotationLayout(scenario, landscape);
+        String name = "rotation-" + stage + "-" + (landscape ? "landscape" : "portrait") + ".png";
+        Bitmap frame = settledRotationFrame(scenario, landscape);
+        try {
+            org.junit.Assert.assertEquals("Screenshot is still in the old orientation",
+                    landscape, frame.getWidth() > frame.getHeight());
+            HttpURLConnection upload = (HttpURLConnection) new URL(MOCK_URL + "/upload?file=" + name).openConnection();
+            try {
+                upload.setConnectTimeout(10000);
+                upload.setReadTimeout(10000);
+                upload.setRequestMethod("POST");
+                upload.setDoOutput(true);
+                upload.setRequestProperty("Content-Type", "application/octet-stream");
+                java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+                org.junit.Assert.assertTrue(frame.compress(Bitmap.CompressFormat.PNG, 100, bytes));
+                upload.setFixedLengthStreamingMode(bytes.size());
+                try (java.io.OutputStream out = upload.getOutputStream()) {
+                    bytes.writeTo(out);
+                }
+                org.junit.Assert.assertEquals("Could not upload " + name, 200, upload.getResponseCode());
+            } finally {
+                upload.disconnect();
+            }
+        } finally {
+            frame.recycle();
+        }
+    }
+
     @Test
     public void screenRotation() throws Exception {
-        try (ActivityScenario<MainActivity> scenario =
-                     ActivityScenario.launch(MainActivity.class)) {
-            assertDashboard(scenario);
-            // Rotate to landscape; the dashboard must survive.
-            device.setOrientationLeft();
-            assertDashboard(scenario);
-            screenshot("06-rotated-landscape");
-            // Rotate back to portrait; still intact, no crash.
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
             device.setOrientationNatural();
-            assertDashboard(scenario);
-            screenshot("07-rotated-portrait");
+            try {
+                assertDashboard(scenario);
+                // Pixel Tablet's natural orientation is landscape, unlike the Pixel phone.
+                // Display rotation, not the assumption that ROTATION_0 means portrait,
+                // determines which direction each device will turn.
+                untilHome(scenario, "(() => { const t = document.querySelector('#composer'); "
+                        + "Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(t,'Rotation draft'); "
+                        + "t.dispatchEvent(new Event('input', {bubbles:true})); return true })()");
+                boolean naturalLandscape = onActivity(scenario, a -> {
+                    int rotation = a.getWindowManager().getDefaultDisplay().getRotation();
+                    boolean landscape = a.getResources().getConfiguration().orientation
+                            == Configuration.ORIENTATION_LANDSCAPE;
+                    return (rotation == Surface.ROTATION_0 || rotation == Surface.ROTATION_180)
+                            ? landscape : !landscape;
+                });
+                assertRotationLayout(scenario, naturalLandscape);
+                captureRotation(scenario, naturalLandscape, "start");
+                device.setOrientationLeft();
+                assertRotationLayout(scenario, !naturalLandscape);
+                captureRotation(scenario, !naturalLandscape, "turned");
+                device.setOrientationNatural();
+                assertRotationLayout(scenario, naturalLandscape);
+                captureRotation(scenario, naturalLandscape, "returned");
+            } finally {
+                device.unfreezeRotation();
+            }
         }
     }
 }

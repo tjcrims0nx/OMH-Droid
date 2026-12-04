@@ -1,8 +1,10 @@
-# OpenMind Harness Android — native client prototype
+# OpenMind Harness Android
 
-Native Android client for the OpenMind Harness. Kotlin + Jetpack Compose interface is in progress on `feature/native-openui-compose`; the current release build uses Java Views. No WebView. Android 8+; HTTPS OpenAI-compatible and Anthropic chat, optional provider setup, independent encrypted API keys via Android Keystore, persistent local chat history. History itself is not encrypted.
+The Android home screen on this branch uses OpenUI components on React 19. It is built into the APK and opens without a connection to a Harness dashboard. Narrow screens use a compact menu; wide screens get a collapsible sidebar. Chat data remains local, and provider keys remain protected by Android Keystore. History itself is not encrypted.
 
-**This is a client prototype, not the complete local OMH runtime:** no local agent execution, terminal, MCP, sandbox or OAuth yet.
+Settings, runtime discovery and Live Dashboard remain available from the home screen. Live Dashboard is a separate view of a connected Harness. The Android client does not run the full desktop Harness locally.
+
+Build with Node 22, JDK 17, Gradle 8.9 and Android SDK 35: `gradle :app:assembleDebug`. Gradle installs the pinned frontend dependencies and bundles the assets.
 
 ## Downloads
 
@@ -32,7 +34,7 @@ This build is **debug-signed only** — it is not a production release and is no
 
 ## Building from source
 
-Build using JDK 17, Gradle 8.9 and Android SDK 35: `gradle :app:assembleDebug :app:lintDebug`. The Android APK workflow (`.github/workflows/android.yml`) runs compile + lint, then phone and tablet emulator smoke tests against a local mock provider server. Download the APK artifact after CI passes. Debug-signed only; not a production release.
+Build using Node 22, JDK 17, Gradle 8.9 and Android SDK 35: `gradle :app:assembleDebug :app:lintDebug`. The Android APK workflow (`.github/workflows/android.yml`) runs compile + lint, then phone and tablet emulator smoke tests against a local mock provider server. Download the APK artifact after CI passes. Debug-signed only; not a production release.
 
 ## What's next
 
@@ -47,7 +49,7 @@ For a harness running on the device (for example in Termux), enter its exact
 loopback address and port, such as `http://127.0.0.1:4177`. For a remote
 OpenUI dashboard, use HTTPS and connect with its dashboard token when prompted.
 The harness supplies the models and streams the components. Native provider
-credentials stay in native chat. Debug builds also accept adb-reversed localhost HTTP.
+credentials stay in Android Keystore. Debug builds also accept adb-reversed localhost HTTP.
 
 ### MCP access
 
