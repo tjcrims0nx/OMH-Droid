@@ -1,0 +1,23 @@
+name: Publish MCP tools preview
+on:
+  push:
+    branches: [release/mcp-preview-2026-12-04]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify and publish tested binaries
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir bundle
+          gh run download 47354519631 -R "$GITHUB_REPOSITORY" -n OMH-Android-debug -D input
+          cp input/app/build/outputs/apk/debug/app-debug.apk bundle/OMH-Android-debug.apk
+          echo 'a18d63276769bd28b8f35ef631bca0cbb94ad3d55212ee5e0fbcec08a597a2c5  bundle/OMH-Android-debug.apk' | sha256sum -c -
+          cd bundle
+          sha256sum * > SHA256SUMS
+          gh release create mcp-preview-2026-12-04 * -R "$GITHUB_REPOSITORY" --target 9ce0b01ddaffee1e18e6f4f2364003b24c473db0 --prerelease --title 'OpenMind Harness · MCP tools preview' --notes 'Android debug APK. Settings → MCP access opens an on-device MCP server and lets you pair an existing Harness runtime. The phone and tablet emulator suites each passed all 11 tests.'
