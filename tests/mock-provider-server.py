@@ -46,8 +46,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path == "/dashboard-fixture":
-            with open("dashboard-url.txt") as fixture:
-                self._send_json({"address": fixture.readline().strip()})
+            with open("dashboard-url.txt") as fixture, open("dashboard-fixture-token") as token:
+                self._send_json({"address": fixture.readline().strip(), "mcpToken": token.read().strip()})
             return
         if self.path in ("/api/v1/ready", "/api/v1/capabilities"):
             if self.headers.get("Authorization") != "Bearer android-discovery-test-token-only-1234":

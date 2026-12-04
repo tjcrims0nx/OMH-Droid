@@ -88,6 +88,7 @@ public final class McpSettingsActivity extends Activity {
             try {
                 JSONObject init=next.request("initialize",new JSONObject().put("protocolVersion","2025-11-25")
                         .put("capabilities",new JSONObject()).put("clientInfo",new JSONObject().put("name","omh-android").put("version",BuildConfig.VERSION_NAME)));
+                next.initialized();
                 JSONArray list=next.request("tools/list",new JSONObject()).getJSONArray("tools");
                 java.util.List<String> names=new java.util.ArrayList<>();
                 for(int i=0;i<list.length();i++) names.add(list.getJSONObject(i).getString("name"));

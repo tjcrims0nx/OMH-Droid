@@ -10,6 +10,22 @@ import static org.junit.Assert.*;
 
 @RunWith(AndroidJUnit4.class)
 public class McpSettingsTest {
+    @Test public void connectsToHarnessAndInvokesWorkspaceTool() throws Exception {
+        java.net.URL url=new java.net.URL("http://localhost:18080/dashboard-fixture");
+        JSONObject fixture;
+        try(java.io.BufferedReader in=new java.io.BufferedReader(new java.io.InputStreamReader(url.openStream(),"UTF-8"))){
+            fixture=new JSONObject(in.readLine());
+        }
+        McpClient client=new McpClient(fixture.getString("address")+"/mcp",fixture.getString("mcpToken"));
+        assertEquals("omh-runtime",client.request("initialize",new JSONObject()).getJSONObject("serverInfo").getString("name"));
+        client.initialized();
+        assertTrue(client.request("tools/list",new JSONObject()).getJSONArray("tools").length()>=10);
+        JSONObject call=new JSONObject().put("name","omh_status").put("arguments",new JSONObject());
+        JSONObject reply=client.request("tools/call",call);
+        assertFalse(reply.getBoolean("isError"));
+        assertTrue(new JSONObject(reply.getJSONArray("content").getJSONObject(0).getString("text")).has("taskCount"));
+    }
+
     @Test public void onDeviceEndpointAuthenticatesListsAndRunsToolsThenCloses() throws Exception {
         AtomicReference<MobileMcpServer> server=new AtomicReference<>();
         try(ActivityScenario<McpSettingsActivity> activity=ActivityScenario.launch(McpSettingsActivity.class)){

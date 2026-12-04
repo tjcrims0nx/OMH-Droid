@@ -20,6 +20,12 @@ final class McpClient {
         this.credential = credential;
     }
     JSONObject request(String method, JSONObject params) throws Exception {
+        return exchange(method,params,false);
+    }
+    void initialized() throws Exception {
+        exchange("notifications/initialized",new JSONObject(),true);
+    }
+    private JSONObject exchange(String method, JSONObject params, boolean notification) throws Exception {
         HttpURLConnection connection = (HttpURLConnection)endpoint.toURL().openConnection();
         try {
             connection.setInstanceFollowRedirects(false);
@@ -31,10 +37,12 @@ final class McpClient {
             connection.setRequestProperty("Content-Type","application/json");
             connection.setRequestProperty("Accept","application/json, text/event-stream");
             connection.setRequestProperty("Authorization","Bearer "+credential);
-            byte[] data = new JSONObject().put("jsonrpc","2.0").put("id",1).put("method",method)
-                    .put("params",params).toString().getBytes(StandardCharsets.UTF_8);
+            JSONObject message = new JSONObject().put("jsonrpc","2.0").put("method",method).put("params",params);
+            if (!notification) message.put("id",1);
+            byte[] data = message.toString().getBytes(StandardCharsets.UTF_8);
             connection.setFixedLengthStreamingMode(data.length);
             try (OutputStream out=connection.getOutputStream()) { out.write(data); }
+            if (notification && connection.getResponseCode()==202) return new JSONObject();
             if (connection.getResponseCode()!=200) throw new IOException("HTTP "+connection.getResponseCode());
             try (InputStream in=connection.getInputStream()) {
                 ByteArrayOutputStream bytes=new ByteArrayOutputStream();
