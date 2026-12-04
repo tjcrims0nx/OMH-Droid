@@ -9,15 +9,33 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     steps:
-      - name: Verify and publish tested binaries
+      - name: Replace the verified Android preview and checksum
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          mkdir bundle
-          gh run download 47354519631 -R "$GITHUB_REPOSITORY" -n OMH-Android-debug -D input
+          tag=mcp-preview-2026-12-04
+          repo="$GITHUB_REPOSITORY"
+          apk=OMH-Android-debug.apk
+          mkdir backup bundle
+          gh release download "$tag" -R "$repo" -p "$apk" -p SHA256SUMS -D backup
+          echo 'a18d63276769bd28b8f35ef631bca0cbb94ad3d55212ee5e0fbcec08a597a2c5  backup/OMH-Android-debug.apk' | sha256sum -c -
+          echo 'b43913ba54e0bb7dd66e2b64ccfb5fcd52f18b729a34912a929a880fabc6e77d  backup/SHA256SUMS' | sha256sum -c -
+          gh run download 47448211478 -R "$GITHUB_REPOSITORY" -n OMH-Android-debug -D input
           cp input/app/build/outputs/apk/debug/app-debug.apk bundle/OMH-Android-debug.apk
-          echo 'a18d63276769bd28b8f35ef631bca0cbb94ad3d55212ee5e0fbcec08a597a2c5  bundle/OMH-Android-debug.apk' | sha256sum -c -
-          cd bundle
-          sha256sum * > SHA256SUMS
-          gh release create mcp-preview-2026-12-04 * -R "$GITHUB_REPOSITORY" --target 9ce0b01ddaffee1e18e6f4f2364003b24c473db0 --prerelease --title 'OpenMind Harness · MCP tools preview' --notes 'Android debug APK. Settings → MCP access opens an on-device MCP server and lets you pair an existing Harness runtime. The phone and tablet emulator suites each passed all 11 tests.'
+          echo '5497f79bf3decea164e5cb624111759fb130fa6fc27f6bf4b246cb9e38c36aa5  bundle/OMH-Android-debug.apk' | sha256sum -c -
+          (cd bundle && sha256sum "$apk" > SHA256SUMS)
+          gh release view "$tag" -R "$repo" --json body --jq .body > previous-notes
+          rollback() {
+            gh release upload "$tag" "backup/$apk" backup/SHA256SUMS -R "$repo" --clobber || true
+            gh release edit "$tag" -R "$repo" --notes-file previous-notes || true
+          }
+          trap rollback ERR
+          gh release upload "$tag" "bundle/$apk" bundle/SHA256SUMS -R "$repo" --clobber
+          gh release download "$tag" -R "$repo" -p "$apk" -p SHA256SUMS -D verify
+          cmp bundle/SHA256SUMS verify/SHA256SUMS
+          (cd verify && sha256sum -c SHA256SUMS)
+          cp previous-notes updated-notes
+          printf '\n\n**Android download updated:** OpenUI on React 19, with portrait and landscape verified on phone and tablet emulators (12/12 per device). This debug APK is from Android commit [`f622db5`](https://github.com/tjcrims0nx/OMH-Droid/commit/f622db5465c2d747ae9b0c700a218be1e310f0af), [CI run 47448211478](https://github.com/tjcrims0nx/OMH-Droid/actions/runs/47448211478), not the source archive for this release tag.\n' >> updated-notes
+          gh release edit "$tag" -R "$repo" --notes-file updated-notes
+          trap - ERR
