@@ -212,6 +212,24 @@ public class SmokeTest {
     }
 
     @Test
+    public void onlyApprovalGatedMcpActivityIsRegistered() throws Exception {
+        Context ctx = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        android.content.pm.PackageManager pm = ctx.getPackageManager();
+        android.content.ComponentName approved = new android.content.ComponentName(ctx, McpEvidenceActivity.class);
+        android.content.pm.ActivityInfo info = pm.getActivityInfo(approved, 0);
+        org.junit.Assert.assertTrue("Approval activity must be enabled", info.enabled);
+        org.junit.Assert.assertFalse("Approval activity must not be exported", info.exported);
+        android.content.ComponentName obsolete = new android.content.ComponentName(
+                ctx.getPackageName(), ctx.getPackageName() + ".McpSettingsActivity");
+        try {
+            pm.getActivityInfo(obsolete, android.content.pm.PackageManager.MATCH_DISABLED_COMPONENTS);
+            org.junit.Assert.fail("Obsolete MCP activity must not be registered, even disabled");
+        } catch (android.content.pm.PackageManager.NameNotFoundException expected) {
+            // The old ungated activity must not be available through an Intent.
+        }
+    }
+
+    @Test
     public void dashboardComposerAndKeyboard() {
         try (ActivityScenario<MainActivity> scenario =
                      ActivityScenario.launch(MainActivity.class)) {
