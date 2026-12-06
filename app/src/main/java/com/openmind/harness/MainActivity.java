@@ -50,9 +50,9 @@ public class MainActivity extends Activity {
 
  private void showSettings() {
   new AlertDialog.Builder(this).setTitle("Settings")
-      .setItems(new String[]{"Provider settings", "MCP access"}, (dialog, item) -> {
+      .setItems(new String[]{"Provider settings", "MCP evidence"}, (dialog, item) -> {
        if (item == 0) configure();
-       else startActivity(new Intent(this, McpSettingsActivity.class));
+       else startActivity(new Intent(this, McpEvidenceActivity.class));
       }).show();
  }
 
