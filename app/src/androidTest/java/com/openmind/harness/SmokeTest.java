@@ -436,6 +436,84 @@ public class SmokeTest {
         }
     }
 
+
+    @Test
+    public void openUiRendererFailureRetryPreservesChatsAndCredentials() {
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            assertDashboard(scenario);
+            configureProvider(scenario, MOCK_URL, "mock-openai-model", MOCK_KEY);
+            sendMessage(scenario, "Before renderer failure");
+            waitForHistory(scenario, "mock openai reply", 30000);
+            untilHome(scenario, "document.querySelector('.assistant .bubble')?.textContent.includes('mock openai reply')");
+            String history = pref(scenario, "history");
+            String threads = pref(scenario, "nativeChatThreads");
+            String encryptedKey = pref(scenario, "openaikey");
+            org.junit.Assert.assertNotNull(threads);
+            org.junit.Assert.assertNotNull(encryptedKey);
+            org.junit.Assert.assertNotEquals(MOCK_KEY, encryptedKey);
+            // Exercise the actual WebView renderer-loss callback, not a direct
+            // invocation of the recovery screen. Both CI emulators run API 34.
+            onActivity(scenario, a -> {
+                org.junit.Assert.assertTrue("Renderer termination requires API 29+", android.os.Build.VERSION.SDK_INT >= 29);
+                android.webkit.WebViewRenderProcess renderer = a.openUi.getWebViewRenderProcess();
+                org.junit.Assert.assertNotNull("No separate WebView renderer", renderer);
+                org.junit.Assert.assertTrue("Renderer termination failed", renderer.terminate());
+                return null;
+            });
+            long deadline = SystemClock.uptimeMillis() + 20000;
+            while (!onActivity(scenario, a -> a.openUi == null)) {
+                if (SystemClock.uptimeMillis() > deadline) throw new AssertionError("Renderer failure callback never arrived");
+                SystemClock.sleep(100);
+            }
+            android.graphics.Point retry = onActivity(scenario, a -> {
+                android.view.ViewGroup content = a.findViewById(android.R.id.content);
+                org.junit.Assert.assertEquals(1, content.getChildCount());
+                org.junit.Assert.assertTrue(content.getChildAt(0) instanceof android.widget.LinearLayout);
+                android.widget.LinearLayout screen = (android.widget.LinearLayout) content.getChildAt(0);
+                org.junit.Assert.assertNotSame("Legacy workspace must not be attached", a.root, screen);
+                org.junit.Assert.assertEquals(2, screen.getChildCount());
+                org.junit.Assert.assertEquals("OpenUI unavailable. Your saved chats are unchanged.",
+                        ((TextView) screen.getChildAt(0)).getText().toString());
+                android.widget.Button button = (android.widget.Button) screen.getChildAt(1);
+                org.junit.Assert.assertEquals("Retry OpenUI", button.getText().toString());
+                org.junit.Assert.assertTrue(button.isShown() && button.isEnabled());
+                android.graphics.Rect bounds = new android.graphics.Rect();
+                org.junit.Assert.assertTrue(button.getGlobalVisibleRect(bounds));
+                return new android.graphics.Point(bounds.centerX(), bounds.centerY());
+            });
+            org.junit.Assert.assertEquals(history, pref(scenario, "history"));
+            org.junit.Assert.assertEquals(threads, pref(scenario, "nativeChatThreads"));
+            org.junit.Assert.assertEquals(encryptedKey, pref(scenario, "openaikey"));
+            org.junit.Assert.assertTrue("Retry tap failed", device.click(retry.x, retry.y));
+            deadline = SystemClock.uptimeMillis() + 20000;
+            while (!onActivity(scenario, a -> a.openUi != null)) {
+                if (SystemClock.uptimeMillis() > deadline) throw new AssertionError("Retry did not create OpenUI");
+                SystemClock.sleep(100);
+            }
+            assertDashboard(scenario);
+            untilHome(scenario, "Array.from(document.querySelectorAll('.bubble')).some(e => e.textContent === 'Before renderer failure') "
+                    + "&& document.querySelector('.assistant .bubble')?.textContent.includes('mock openai reply')");
+            org.junit.Assert.assertEquals(history, pref(scenario, "history"));
+            org.junit.Assert.assertEquals(threads, pref(scenario, "nativeChatThreads"));
+            org.junit.Assert.assertEquals(encryptedKey, pref(scenario, "openaikey"));
+            org.junit.Assert.assertEquals(MOCK_URL, pref(scenario, "openaiurl"));
+            org.junit.Assert.assertEquals("mock-openai-model", pref(scenario, "openaimodel"));
+            onActivity(scenario, a -> {
+                try { org.junit.Assert.assertEquals(MOCK_KEY, a.decrypt(a.prefs.getString("openaikey", ""))); }
+                catch (Exception failure) { throw new AssertionError("Credential unusable after retry", failure); }
+                return null;
+            });
+            untilHome(scenario, "(() => { const t = document.querySelector('#composer'); "
+                    + "Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(t,'After renderer recovery'); "
+                    + "t.dispatchEvent(new Event('input', {bubbles:true})); return true })()");
+            untilHome(scenario, "(() => { const b = document.querySelector('button[aria-label=Send]'); "
+                    + "if (b.disabled) return false; b.click(); return true })()");
+            untilHome(scenario, "Array.from(document.querySelectorAll('.user .bubble')).some(e => e.textContent === 'After renderer recovery') "
+                    + "&& document.querySelectorAll('.assistant .bubble').length === 2 "
+                    + "&& Array.from(document.querySelectorAll('.assistant .bubble')).every(e => e.textContent.includes('mock openai reply'))");
+        }
+    }
+
     @Test
     public void screenRotation() throws Exception {
         try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
