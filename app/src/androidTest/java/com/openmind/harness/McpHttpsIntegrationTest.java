@@ -1,6 +1,15 @@
 package com.openmind.harness;
 
 import android.util.Base64;
+import android.app.AlertDialog;
+import android.os.SystemClock;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.TextView;
+import androidx.test.core.app.ActivityScenario;
+import java.util.concurrent.atomic.AtomicBoolean;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 import javax.net.ssl.SSLContext;
@@ -104,6 +113,90 @@ public class McpHttpsIntegrationTest {
             assertThrows(SecurityException.class,
                     () -> client.callEvidenceTool("omjb_status", null, null));
         }
+    }
+
+    @Test public void evidencePanelRequiresApprovalAndShowsRealResult() throws Exception {
+        SSLSocketFactory trust = fixtureTrust();
+        String endpoint = "https://127.0.0.1:18443/evidence-json";
+        try (ActivityScenario<McpEvidenceActivity> screen =
+                     ActivityScenario.launch(McpEvidenceActivity.class)) {
+            screen.onActivity(activity -> {
+                activity.fixtureClient = url -> new McpDiscoveryClient(url, trust);
+                View root = activity.findViewById(android.R.id.content);
+                EditText url = (EditText) find(root, view -> view instanceof EditText);
+                url.setText("http://127.0.0.1:18443/evidence-json");
+                click(root, "Connect");
+                assertNotNull(url.getError());
+                url.setText(endpoint);
+                click(root, "Connect");
+            });
+            awaitText(screen, "Connected. Choose a read-only tool.", false);
+            screen.onActivity(activity -> {
+                View root = activity.findViewById(android.R.id.content);
+                click(root, "Bridge status");
+                assertTrue(activity.dialog.isShowing());
+                assertNotNull(find(activity.dialog.getWindow().getDecorView(),
+                        view -> view instanceof TextView && ((TextView) view).getText().toString()
+                                .contains("Endpoint: " + endpoint + "\nTool: omjb_status\nArguments: {}")));
+                activity.dialog.getButton(AlertDialog.BUTTON_NEGATIVE).performClick();
+            });
+            screen.onActivity(activity -> {
+                assertTrue(!activity.dialog.isShowing());
+                click(activity.findViewById(android.R.id.content), "Bridge status");
+                activity.dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+            });
+            awaitText(screen, "Tool completed.", false);
+            awaitText(screen, "\"read_only\":true", true);
+            screen.onActivity(activity -> {
+                View root = activity.findViewById(android.R.id.content);
+                click(root, "Bridge status");
+                assertTrue(activity.dialog.isShowing());
+                activity.dialog.getButton(AlertDialog.BUTTON_NEGATIVE).performClick();
+                click(root, "Disconnect");
+                assertTrue(find(root, view -> view instanceof Button
+                        && "Bridge status".contentEquals(((Button) view).getText())) == null);
+                assertTrue(find(root, view -> view instanceof TextView
+                        && ((TextView) view).getText().toString().contains("read_only")) == null);
+            });
+        }
+    }
+
+    private interface ViewCheck { boolean test(View view); }
+
+    private static View find(View view, ViewCheck check) {
+        if (check.test(view)) return view;
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int index = 0; index < group.getChildCount(); index++) {
+                View match = find(group.getChildAt(index), check);
+                if (match != null) return match;
+            }
+        }
+        return null;
+    }
+
+    private static void click(View root, String text) {
+        View button = find(root, view -> view instanceof Button
+                && text.contentEquals(((Button) view).getText()));
+        assertNotNull("Missing button: " + text, button);
+        assertTrue("No click action: " + text, button.performClick());
+    }
+
+    private static void awaitText(ActivityScenario<McpEvidenceActivity> screen, String text,
+            boolean partial) {
+        long end = SystemClock.uptimeMillis() + 45000;
+        do {
+            AtomicBoolean seen = new AtomicBoolean();
+            screen.onActivity(activity -> seen.set(find(activity.findViewById(android.R.id.content),
+                    view -> {
+                        if (!(view instanceof TextView)) return false;
+                        String value = ((TextView) view).getText().toString();
+                        return partial ? value.contains(text) : value.equals(text);
+                    }) != null));
+            if (seen.get()) return;
+            SystemClock.sleep(100);
+        } while (SystemClock.uptimeMillis() < end);
+        fail("Text not shown: " + text);
     }
 
     private interface CheckedOperation {

@@ -60,6 +60,10 @@ public final class McpDiscoveryClient implements AutoCloseable {
         }
     }
 
+    synchronized Set<String> discoveredEvidenceTools() {
+        return new HashSet<>(evidenceTools);
+    }
+
     private JSONArray discoverSession() throws IOException, JSONException {
         JSONObject params = new JSONObject().put("protocolVersion", "2025-03-26")
                 .put("capabilities", new JSONObject())
