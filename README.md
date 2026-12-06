@@ -2,7 +2,9 @@
 
 Native Android client for the OpenMind Harness. Kotlin + Jetpack Compose interface is in progress on `feature/native-openui-compose`; the current release build uses Java Views. No WebView. Android 8+; HTTPS OpenAI-compatible and Anthropic chat, optional provider setup, independent encrypted API keys via Android Keystore, persistent local chat history. History itself is not encrypted.
 
-**This is a client prototype, not the complete local OMH runtime:** no local agent execution, terminal, MCP, sandbox or OAuth yet.
+**This is a client prototype, not the complete local OMH runtime:** no local agent execution, terminal, sandbox or OAuth.
+
+To use the read-only evidence bridge, open **Settings → MCP evidence** and enter its full HTTPS endpoint. Android must trust the endpoint’s certificate. The panel supports no credentials and is independent of chat. Review the destination, tool and arguments, then approve each call separately. Leaving the panel disconnects the session.
 
 ## Downloads
 
