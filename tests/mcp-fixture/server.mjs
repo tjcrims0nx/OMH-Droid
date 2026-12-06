@@ -40,7 +40,7 @@ createServer({ key: readFileSync(key), cert: readFileSync(cert), minVersion: 'TL
         res.writeHead(204).end();
         return;
       }
-      if (req.method !== 'POST' || (!modes.has(req.url) && !evidenceModes.has(req.url))) {
+      if (!['POST', 'DELETE'].includes(req.method) || (!modes.has(req.url) && !evidenceModes.has(req.url))) {
         res.writeHead(404).end();
         return;
       }
@@ -52,6 +52,10 @@ createServer({ key: readFileSync(key), cert: readFileSync(cert), minVersion: 'TL
           return;
         }
         await entry.transport.handleRequest(req, res);
+        return;
+      }
+      if (req.method === 'DELETE') {
+        res.writeHead(400).end();
         return;
       }
       const mode = req.url;
