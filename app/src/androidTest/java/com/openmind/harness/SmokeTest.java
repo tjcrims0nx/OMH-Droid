@@ -186,8 +186,7 @@ public class SmokeTest {
     /** Type a message in the composer and submit it (the real send path). */
     private void sendMessage(ActivityScenario<MainActivity> scenario, String text) {
         onActivity(scenario, a -> {
-            a.composer.setText(text);
-            a.submit();
+            a.submit(text);
             return null;
         });
     }
@@ -218,16 +217,12 @@ public class SmokeTest {
                      ActivityScenario.launch(MainActivity.class)) {
             // Cold startup + native dashboard.
             assertDashboard(scenario);
-            // Chat composer: type and verify the text lands in the composer.
-            onActivity(scenario, a -> {
-                a.composer.setText("Hello smoke test");
-                return null;
-            });
-            String composerText = onActivity(scenario,
-                    a -> a.composer.getText().toString());
-            if (!"Hello smoke test".equals(composerText)) {
-                throw new AssertionError("Composer text wrong: " + composerText);
-            }
+            // Exercise the actual React composer, not a detached native widget.
+            untilHome(scenario, "(() => { const t = document.querySelector('#composer'); "
+                    + "Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(t,'Hello smoke test'); "
+                    + "t.dispatchEvent(new Event('input', {bubbles:true})); return true })()");
+            untilHome(scenario, "document.querySelector('#composer').value === 'Hello smoke test' "
+                    + "&& !document.querySelector('button[aria-label=Send]').disabled");
             screenshot("01-dashboard-composer");
         }
     }
@@ -275,7 +270,7 @@ public class SmokeTest {
             assertDashboard(scenario);
             // Select Anthropic in the provider spinner, then configure it.
             onActivity(scenario, a -> {
-                a.provider.setSelection(1);
+                a.selectProvider(1);
                 return null;
             });
             String p = onActivity(scenario, MainActivity::prefix);
@@ -470,7 +465,7 @@ public class SmokeTest {
                 org.junit.Assert.assertEquals(1, content.getChildCount());
                 org.junit.Assert.assertTrue(content.getChildAt(0) instanceof android.widget.LinearLayout);
                 android.widget.LinearLayout screen = (android.widget.LinearLayout) content.getChildAt(0);
-                org.junit.Assert.assertNotSame("Legacy workspace must not be attached", a.root, screen);
+                org.junit.Assert.assertEquals("Recovery must not expose chat fields", 2, screen.getChildCount());
                 org.junit.Assert.assertEquals(2, screen.getChildCount());
                 org.junit.Assert.assertEquals("OpenUI unavailable. Your saved chats are unchanged.",
                         ((TextView) screen.getChildAt(0)).getText().toString());
