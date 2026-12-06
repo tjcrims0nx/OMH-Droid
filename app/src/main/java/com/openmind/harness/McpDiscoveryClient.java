@@ -17,7 +17,7 @@ import org.json.JSONArray;
 import org.json.JSONException;
 
 /** Explicitly configured HTTPS discovery and operator-approved evidence reads. */
-public final class McpDiscoveryClient {
+public final class McpDiscoveryClient implements AutoCloseable {
     private static final int MAX_BODY = 1024 * 1024;
     private static final int MAX_LINE = 256 * 1024;
     private final URL endpoint;
@@ -51,7 +51,16 @@ public final class McpDiscoveryClient {
     }
 
     public synchronized JSONArray discover() throws IOException, JSONException {
-        resetDiscovery();
+        close();
+        try {
+            return discoverSession();
+        } catch (IOException | JSONException error) {
+            try { close(); } catch (IOException cleanup) { error.addSuppressed(cleanup); }
+            throw error;
+        }
+    }
+
+    private JSONArray discoverSession() throws IOException, JSONException {
         JSONObject params = new JSONObject().put("protocolVersion", "2025-03-26")
                 .put("capabilities", new JSONObject())
                 .put("clientInfo", new JSONObject().put("name", "omh-android").put("version", "0.1"));
@@ -75,6 +84,30 @@ public final class McpDiscoveryClient {
             evidenceTools.addAll(seen);
         }
         return tools;
+    }
+
+    /** Invalidate local permissions before attempting remote session termination.
+     * A server may decline DELETE (405); local state remains closed regardless.
+     * Never retry a tool call or reuse an approval during cleanup.
+     */
+    @Override public synchronized void close() throws IOException {
+        String closingSession = session;
+        String closingVersion = version;
+        resetDiscovery();
+        if (closingSession == null || !closingSession.matches("[!-~]{1,512}")) return;
+        HttpsURLConnection connection = (HttpsURLConnection) endpoint.openConnection();
+        try {
+            if (socketFactory != null) connection.setSSLSocketFactory(socketFactory);
+            connection.setInstanceFollowRedirects(false);
+            connection.setConnectTimeout(10000);
+            connection.setReadTimeout(10000);
+            connection.setRequestMethod("DELETE");
+            connection.setRequestProperty("Mcp-Session-Id", closingSession);
+            if (closingVersion != null) connection.setRequestProperty("MCP-Protocol-Version", closingVersion);
+            int status = connection.getResponseCode();
+            if (status != 200 && status != 202 && status != 204 && status != 404 && status != 405)
+                throw new IOException("Unexpected MCP session termination status: " + status);
+        } finally { connection.disconnect(); }
     }
 
     private void resetDiscovery() {
@@ -153,7 +186,7 @@ public final class McpDiscoveryClient {
             result = request("tools/call", new JSONObject().put("name", name).put("arguments", args), false);
         } catch (IOException | JSONException error) {
             // Delivery may be uncertain. Never replay it or transfer approval to a fresh session.
-            resetDiscovery();
+            try { close(); } catch (IOException cleanup) { error.addSuppressed(cleanup); }
             throw error;
         }
         Object failed = result.opt("isError");
@@ -202,7 +235,7 @@ public final class McpDiscoveryClient {
                 long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
                 response = streamed ? readEventStream(in, id, deadline) : readJson(in, deadline);
             }
-            if (!"2.0".equals(response.optString("jsonrpc")) ||
+            if (!"2.0".equals(response.optString("jsonrpc")) || response.has("method") ||
                     !Integer.valueOf(id).equals(response.opt("id")) || response.has("error"))
                 throw new IOException("Invalid or unsuccessful MCP response");
             return response.getJSONObject("result");
