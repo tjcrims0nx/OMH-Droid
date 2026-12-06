@@ -82,6 +82,30 @@ public class McpHttpsIntegrationTest {
                 new JSONObject().put("limit", 51), (url, name, args) -> true));
     }
 
+    @Test public void closesAndRediscoversWithoutReusingApproval() throws Exception {
+        URL endpoint = new URL("https://127.0.0.1:18443/evidence-json");
+        try (McpDiscoveryClient client = new McpDiscoveryClient(endpoint, fixtureTrust())) {
+            assertEquals(5, client.discover().length());
+            client.close();
+            client.close(); // Idempotent.
+            assertThrows(SecurityException.class,
+                    () -> client.callEvidenceTool("omjb_status", null, (url, name, args) -> true));
+            assertEquals(5, client.discover().length());
+            assertThrows(SecurityException.class,
+                    () -> client.callEvidenceTool("omjb_status", null, (url, name, args) -> false));
+        }
+    }
+
+    @Test public void rediscoveryReplacesExistingSession() throws Exception {
+        URL endpoint = new URL("https://127.0.0.1:18443/evidence-sse");
+        try (McpDiscoveryClient client = new McpDiscoveryClient(endpoint, fixtureTrust())) {
+            assertEquals(5, client.discover().length());
+            assertEquals(5, client.discover().length());
+            assertThrows(SecurityException.class,
+                    () -> client.callEvidenceTool("omjb_status", null, null));
+        }
+    }
+
     private interface CheckedOperation {
         void run() throws Exception;
     }
