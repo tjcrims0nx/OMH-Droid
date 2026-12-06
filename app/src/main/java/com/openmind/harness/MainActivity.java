@@ -11,7 +11,7 @@ public class MainActivity extends Activity {
  TextView text(String s,int size){TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setTextColor(Color.WHITE);return t;}
  Button button(String s){Button b=new Button(this);b.setText(s);b.setTextColor(purple);return b;}
  String prefix(){return provider.getSelectedItemPosition()==1?"anthropic":"openai";}
- public void onCreate(Bundle b){super.onCreate(b);prefs=getSharedPreferences("omh",0);root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setBackgroundColor(bg);root.setPadding(dp(16),dp(24),dp(16),dp(12));setContentView(root);TextView title=text("OPENMIND / HARNESS",24);title.setTextColor(purple);root.addView(title);LinearLayout bar=new LinearLayout(this);provider=new Spinner(this);provider.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,names));provider.setSelection(prefs.getInt("selected",0));bar.addView(provider,new LinearLayout.LayoutParams(0,-2,1));Button settings=button("Settings");bar.addView(settings);settings.setOnClickListener(v->showSettings());root.addView(bar);
+ public void onCreate(Bundle b){super.onCreate(b);prefs=getSharedPreferences("omh",0);root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setBackgroundColor(bg);root.setPadding(dp(16),dp(24),dp(16),dp(12));TextView title=text("OPENMIND / HARNESS",24);title.setTextColor(purple);root.addView(title);LinearLayout bar=new LinearLayout(this);provider=new Spinner(this);provider.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,names));provider.setSelection(prefs.getInt("selected",0));bar.addView(provider,new LinearLayout.LayoutParams(0,-2,1));Button settings=button("Settings");bar.addView(settings);settings.setOnClickListener(v->showSettings());root.addView(bar);
  Button live=button("Live dashboard");root.addView(live);live.setOnClickListener(v->openLiveDashboard());
  Button runtime=button("Check runtime");root.addView(runtime);runtime.setOnClickListener(v->checkRuntime());
  provider.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){public void onNothingSelected(AdapterView<?> p){} public void onItemSelected(AdapterView<?> p,View v,int pos,long id){prefs.edit().putInt("selected",pos).apply(); publish(false);}});scroll=new ScrollView(this);messages=new LinearLayout(this);messages.setOrientation(LinearLayout.VERTICAL);scroll.addView(messages);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));restoreChats(); redraw();LinearLayout row=new LinearLayout(this);composer=new EditText(this);composer.setHint("Message OpenMind…");composer.setTextColor(-1);composer.setMaxLines(4);row.addView(composer,new LinearLayout.LayoutParams(0,-2,1));send=button("Send");row.addView(send);root.addView(row);send.setOnClickListener(v->submit()); showOpenUi();}
@@ -33,19 +33,26 @@ public class MainActivity extends Activity {
    host.requestApplyInsets();
    openUi.start();
   } catch (RuntimeException unavailable) {
-   useNativeFallback();
+   showOpenUiFailure();
   }
  }
 
- void useNativeFallback() {
+ void showOpenUiFailure() {
   if (closed) return;
   if (openUi != null) {
    openUi.dispose();
    openUi = null;
   }
-  if (root.getParent() instanceof ViewGroup) ((ViewGroup) root.getParent()).removeView(root);
-  setContentView(root);
-  Toast.makeText(this, "OpenUI unavailable. Using basic chat.", Toast.LENGTH_LONG).show();
+  LinearLayout error = new LinearLayout(this);
+  error.setOrientation(LinearLayout.VERTICAL);
+  error.setGravity(Gravity.CENTER);
+  error.setPadding(dp(24), dp(24), dp(24), dp(24));
+  error.setBackgroundColor(bg);
+  error.addView(text("OpenUI unavailable. Your saved chats are unchanged.", 18));
+  Button retry = button("Retry OpenUI");
+  retry.setOnClickListener(v -> showOpenUi());
+  error.addView(retry);
+  setContentView(error);
  }
 
  private void showSettings() {
