@@ -14,7 +14,9 @@ printf '%s\n' 'basicConstraints=critical,CA:FALSE' 'keyUsage=critical,digitalSig
 openssl x509 -req -in "$certdir/server.csr" -CA "$certdir/ca.pem" -CAkey "$certdir/ca.key" \
   -CAcreateserial -out "$certdir/server.pem" -days 1 -sha256 -extfile "$certdir/server.ext" >/dev/null 2>&1
 openssl x509 -in "$certdir/ca.pem" -outform DER | base64 -w0 > "$certdir/ca.b64"
-nohup node "$root/server.mjs" "$certdir/server.key" "$certdir/server.pem" > "$certdir/server.log" 2>&1 &
+python3 "$root/seed-evidence.py" "$certdir/evidence.db"
+sha256sum "$certdir/evidence.db" > "$certdir/evidence.sha256"
+OMJB_DB_PATH="$certdir/evidence.db" nohup node "$root/server.mjs" "$certdir/server.key" "$certdir/server.pem" > "$certdir/server.log" 2>&1 &
 pid=$!
 printf '%s\n' "$pid" > "$certdir/server.pid"
 for attempt in {1..30}; do

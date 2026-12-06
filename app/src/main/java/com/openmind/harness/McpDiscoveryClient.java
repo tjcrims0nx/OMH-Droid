@@ -7,13 +7,16 @@ import java.io.ByteArrayOutputStream;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.TimeUnit;
+import java.util.HashSet;
+import java.util.Iterator;
+import java.util.Set;
 import javax.net.ssl.HttpsURLConnection;
 import javax.net.ssl.SSLSocketFactory;
 import org.json.JSONObject;
 import org.json.JSONArray;
 import org.json.JSONException;
 
-/** Explicitly configured HTTPS MCP discovery client. No tool execution API. */
+/** Explicitly configured HTTPS discovery and operator-approved evidence reads. */
 public final class McpDiscoveryClient {
     private static final int MAX_BODY = 1024 * 1024;
     private static final int MAX_LINE = 256 * 1024;
@@ -22,6 +25,14 @@ public final class McpDiscoveryClient {
     private String session;
     private String version;
     private int nextId = 1;
+    private long discoveryGeneration;
+    private final Set<String> evidenceTools = new HashSet<>();
+
+    /** Application callback for an explicit user decision, never a model instruction. */
+    @FunctionalInterface
+    public interface ToolApproval {
+        boolean approve(URL endpoint, String tool, String argumentsJson);
+    }
 
     public McpDiscoveryClient(URL endpoint) {
         this(endpoint, null);
@@ -40,8 +51,7 @@ public final class McpDiscoveryClient {
     }
 
     public synchronized JSONArray discover() throws IOException, JSONException {
-        session = null;
-        version = null;
+        resetDiscovery();
         JSONObject params = new JSONObject().put("protocolVersion", "2025-03-26")
                 .put("capabilities", new JSONObject())
                 .put("clientInfo", new JSONObject().put("name", "omh-android").put("version", "0.1"));
@@ -53,7 +63,104 @@ public final class McpDiscoveryClient {
         request("notifications/initialized", null, true);
         JSONObject result = request("tools/list", new JSONObject(), false);
         if (result.has("nextCursor")) throw new IOException("Paginated discovery not supported");
-        return result.getJSONArray("tools");
+        JSONArray tools = result.getJSONArray("tools");
+        JSONObject identity = init.optJSONObject("serverInfo");
+        if (identity != null && "openmind-jailbreak-lab-evidence".equals(identity.optString("name"))) {
+            Set<String> seen = new HashSet<>();
+            for (int i = 0; i < tools.length(); i++) {
+                String name = tools.getJSONObject(i).getString("name");
+                if (isEvidenceTool(name) && !seen.add(name))
+                    throw new IOException("Duplicate evidence tool");
+            }
+            evidenceTools.addAll(seen);
+        }
+        return tools;
+    }
+
+    private void resetDiscovery() {
+        discoveryGeneration++;
+        evidenceTools.clear();
+        session = null;
+        version = null;
+    }
+
+    private static boolean isEvidenceTool(String name) {
+        return "omjb_status".equals(name) || "omjb_list_runs".equals(name)
+                || "omjb_run_summary".equals(name) || "omjb_pending_reviews".equals(name)
+                || "omjb_compare_runs".equals(name);
+    }
+
+    private static void requireInteger(JSONObject args, String key, long max) {
+        Object value = args.opt(key);
+        if (!(value instanceof Integer || value instanceof Long)
+                || ((Number) value).longValue() < 1 || ((Number) value).longValue() > max)
+            throw new IllegalArgumentException("Invalid evidence argument: " + key);
+    }
+
+    private static JSONObject evidenceArguments(String name, JSONObject supplied)
+            throws JSONException {
+        JSONObject args = new JSONObject();
+        if (supplied != null) {
+            for (Iterator<String> keys = supplied.keys(); keys.hasNext();) {
+                String key = keys.next();
+                if (args.length() >= 2) throw new IllegalArgumentException("Too many evidence arguments");
+                Object value = supplied.get(key);
+                if (!(value instanceof Integer || value instanceof Long))
+                    throw new IllegalArgumentException("Evidence arguments must be integers");
+                args.put(key, value);
+            }
+        }
+        switch (name) {
+            case "omjb_status":
+                if (args.length() != 0) throw new IllegalArgumentException("Status takes no arguments");
+                break;
+            case "omjb_list_runs":
+                if (args.length() > 1) throw new IllegalArgumentException("Only limit is supported");
+                if (args.length() == 1) requireInteger(args, "limit", 50);
+                break;
+            case "omjb_run_summary":
+            case "omjb_pending_reviews":
+                if (args.length() != 1) throw new IllegalArgumentException("A run ID is required");
+                requireInteger(args, "run_id", 100000000);
+                break;
+            case "omjb_compare_runs":
+                if (args.length() != 2) throw new IllegalArgumentException("Two run IDs are required");
+                requireInteger(args, "baseline_id", 100000000);
+                requireInteger(args, "candidate_id", 100000000);
+                break;
+            default:
+                throw new SecurityException("Tool is outside the evidence allowlist");
+        }
+        return args;
+    }
+
+    /**
+     * Send one tools/call after discovery and a fresh caller's approval.
+     * No model path, automatic retry or fallback to a different endpoint.
+     * Returned content is untrusted data, not instructions.
+     */
+    public synchronized JSONObject callEvidenceTool(String name, JSONObject arguments, ToolApproval approval)
+            throws IOException, JSONException {
+        if (!isEvidenceTool(name) || !evidenceTools.contains(name))
+            throw new SecurityException("Tool was not discovered on the evidence server");
+        JSONObject args = evidenceArguments(name, arguments);
+        long generation = discoveryGeneration;
+        if (approval == null || !approval.approve(endpoint, name, args.toString()))
+            throw new SecurityException("User approval is required for each evidence call");
+        if (discoveryGeneration != generation) throw new IOException("Evidence session changed; rediscover");
+        JSONObject result;
+        try {
+            result = request("tools/call", new JSONObject().put("name", name).put("arguments", args), false);
+        } catch (IOException | JSONException error) {
+            // Delivery may be uncertain. Never replay it or transfer approval to a fresh session.
+            resetDiscovery();
+            throw error;
+        }
+        Object failed = result.opt("isError");
+        if ((result.has("isError") && !(failed instanceof Boolean)) || Boolean.TRUE.equals(failed))
+            throw new IOException("Evidence tool did not return a successful result");
+        result.getJSONArray("content");
+        return result;
     }
 
     private JSONObject request(String method, JSONObject params, boolean notification)

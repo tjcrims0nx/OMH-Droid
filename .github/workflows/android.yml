@@ -59,6 +59,10 @@ jobs:
           profile: pixel_6
           emulator-boot-timeout: 1200
           script: |
+            mkdir -p tests/mcp-fixture/evidence-bridge/evidence
+            curl -fsSL --retry 3 https://raw.githubusercontent.com/tjcrims0nx/omh-mcp-bridge/39b0f9a8d9872077524c5c99e5721aba1deff367/evidence/server.mjs -o tests/mcp-fixture/evidence-bridge/evidence/server.mjs
+            curl -fsSL --retry 3 https://raw.githubusercontent.com/tjcrims0nx/omh-mcp-bridge/39b0f9a8d9872077524c5c99e5721aba1deff367/evidence/query.py -o tests/mcp-fixture/evidence-bridge/evidence/query.py
+            printf '%s\n' 'ff1c623181f01c11f67aa1316e430a2e69558ddd8a33430967b8eff80ed118df  tests/mcp-fixture/evidence-bridge/evidence/server.mjs' '25888118e19e3acd955aea546fd570bae15a92e9329eb26c4407ab5c5406140c  tests/mcp-fixture/evidence-bridge/evidence/query.py' | sha256sum -c
             npm ci --prefix tests/mcp-fixture --ignore-scripts --no-audit --no-fund
             bash tests/mcp-fixture/start.sh "$RUNNER_TEMP/mcp-fixture"
             nohup python3 tests/mock-provider-server.py > mock-server.log 2>&1 & echo $! > mock-server.pid
@@ -88,6 +92,8 @@ jobs:
             adb logcat -d > logcat-raw.txt || true
             sed 's/omh-test-mock-key/[REDACTED]/g' logcat-raw.txt > logcat.txt
             adb pull /sdcard/Android/data/com.openmind.harness/files/ ./emulator-screenshots/ || true
+            sha256sum -c "$RUNNER_TEMP/mcp-fixture/evidence.sha256"
+            bash tests/mcp-fixture/check-evidence-calls.sh "$RUNNER_TEMP/mcp-fixture/server.log"
             kill "$(cat "$RUNNER_TEMP/mcp-fixture/server.pid")" 2>/dev/null || true
             kill $(cat mock-server.pid) 2>/dev/null || pkill -f mock-provider-server.py || true
             if grep -q "FATAL EXCEPTION" logcat.txt; then echo "CRASH DETECTED in logcat"; exit 1; fi
@@ -129,6 +135,10 @@ jobs:
           profile: pixel_tablet
           emulator-boot-timeout: 1200
           script: |
+            mkdir -p tests/mcp-fixture/evidence-bridge/evidence
+            curl -fsSL --retry 3 https://raw.githubusercontent.com/tjcrims0nx/omh-mcp-bridge/39b0f9a8d9872077524c5c99e5721aba1deff367/evidence/server.mjs -o tests/mcp-fixture/evidence-bridge/evidence/server.mjs
+            curl -fsSL --retry 3 https://raw.githubusercontent.com/tjcrims0nx/omh-mcp-bridge/39b0f9a8d9872077524c5c99e5721aba1deff367/evidence/query.py -o tests/mcp-fixture/evidence-bridge/evidence/query.py
+            printf '%s\n' 'ff1c623181f01c11f67aa1316e430a2e69558ddd8a33430967b8eff80ed118df  tests/mcp-fixture/evidence-bridge/evidence/server.mjs' '25888118e19e3acd955aea546fd570bae15a92e9329eb26c4407ab5c5406140c  tests/mcp-fixture/evidence-bridge/evidence/query.py' | sha256sum -c
             npm ci --prefix tests/mcp-fixture --ignore-scripts --no-audit --no-fund
             bash tests/mcp-fixture/start.sh "$RUNNER_TEMP/mcp-fixture"
             nohup python3 tests/mock-provider-server.py > mock-server.log 2>&1 & echo $! > mock-server.pid
@@ -158,6 +168,8 @@ jobs:
             adb logcat -d > logcat-raw.txt || true
             sed 's/omh-test-mock-key/[REDACTED]/g' logcat-raw.txt > logcat.txt
             adb pull /sdcard/Android/data/com.openmind.harness/files/ ./emulator-screenshots/ || true
+            sha256sum -c "$RUNNER_TEMP/mcp-fixture/evidence.sha256"
+            bash tests/mcp-fixture/check-evidence-calls.sh "$RUNNER_TEMP/mcp-fixture/server.log"
             kill "$(cat "$RUNNER_TEMP/mcp-fixture/server.pid")" 2>/dev/null || true
             kill $(cat mock-server.pid) 2>/dev/null || pkill -f mock-provider-server.py || true
             if grep -q "FATAL EXCEPTION" logcat.txt; then echo "CRASH DETECTED in logcat"; exit 1; fi
