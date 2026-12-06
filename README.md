@@ -51,6 +51,12 @@ OpenUI dashboard, use HTTPS and connect with its dashboard token when prompted.
 The harness supplies the models and streams the components. Native provider
 credentials stay in Android Keystore. Debug builds also accept adb-reversed localhost HTTP.
 
-### MCP access
+### MCP evidence
 
-Tap **Settings → MCP access** to start the device MCP server. Its loopback endpoint serves Android version and provider configuration status; authentication uses the temporary bearer token shown on request. Closing the screen stops the server. Use **Connect Harness endpoint** to discover and run the tools of a separate OMH runtime over HTTPS or loopback using its MCP bearer token. While paired, clients holding the device token can also call the paired Harness tools through the device endpoint. Select **Use device tools** to disconnect. Provider API keys are separate.
+On this integration branch, use **Settings → MCP evidence** to discover read-only evidence tools at a trusted HTTPS endpoint. Every tool call requires a fresh native operator approval of the endpoint, tool name and arguments. Canceling does not execute the call. Leaving the panel disconnects the session. Authenticated production evidence endpoints and credential storage are not yet implemented.
+
+The obsolete device MCP screen and remote-tool forwarding are retired. Device-local status and provider-configuration tools remain covered by transport-level regression tests; the app does not currently expose a control for starting that server. The authenticated Harness transport contract is tested separately, and is not a substitute for the native evidence approval gate.
+
+If the bundled OpenUI renderer fails, the app offers **Retry OpenUI**, not a second chat workspace. Saved chats and provider credentials are retained.
+
+This integration branch is not a published release.
