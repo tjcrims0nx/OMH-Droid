@@ -51,7 +51,7 @@ final class OpenUiHome extends WebView {
                 try {
                     return new WebResourceResponse(mime, "UTF-8", owner.getAssets().open("openui" + path));
                 } catch (IOException missing) {
-                    if (request.isForMainFrame()) view.post(owner::useNativeFallback);
+                    if (request.isForMainFrame()) view.post(owner::showOpenUiFailure);
                     return denied();
                 }
             }
@@ -75,17 +75,17 @@ final class OpenUiHome extends WebView {
                     });
                     view.postWebMessage(new WebMessage("omh-home", new WebMessagePort[]{channel[1]}), ORIGIN);
                 } catch (RuntimeException unavailable) {
-                    owner.useNativeFallback();
+                    owner.showOpenUiFailure();
                 }
             }
 
             @Override public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
-                owner.useNativeFallback();
+                owner.showOpenUiFailure();
                 return true;
             }
 
             @Override public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
-                if (request.isForMainFrame()) owner.useNativeFallback();
+                if (request.isForMainFrame()) owner.showOpenUiFailure();
             }
         });
     }
@@ -93,7 +93,7 @@ final class OpenUiHome extends WebView {
     void start() {
         loadUrl(HOME);
         postDelayed(() -> {
-            if (!disposed && !ready) owner.useNativeFallback();
+            if (!disposed && !ready) owner.showOpenUiFailure();
         }, 20000);
     }
 
