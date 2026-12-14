@@ -9,6 +9,7 @@ import android.text.TextWatcher;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -39,6 +40,9 @@ public final class McpEvidenceActivity extends Activity {
     private volatile McpDiscoveryClient client;
     private EditText endpoint;
     private EditText bearer;
+    private CheckBox remember;
+    private Button forget;
+    private McpCredentialVault vault;
     private Button connect;
     private Button disconnect;
     private LinearLayout tools;
@@ -74,9 +78,30 @@ public final class McpEvidenceActivity extends Activity {
         bearer.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
         bearer.setHint("Optional MCP bearer token (not saved)");
         form.addView(bearer);
+        vault = new McpCredentialVault(this);
+        remember = new CheckBox(this);
+        remember.setText("Remember this long-lived remote Bridge credential");
+        remember.setSaveEnabled(false);
+        remember.setFilterTouchesWhenObscured(true);
+        form.addView(remember);
+        label(form, "Do not remember temporary session tokens. Leave unchecked for this session only.");
+        forget = button(form, "Forget saved Bridge credential", () -> {
+            if (client != null) return;
+            try {
+                vault.forget();
+                bearer.getText().clear();
+                remember.setChecked(false);
+                status.setText("Saved Bridge credential deleted locally.");
+            } catch (Exception ignored) {
+                status.setText("Could not delete the saved Bridge credential.");
+            }
+        });
         endpoint.addTextChangedListener(new TextWatcher() {
             public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
-            public void onTextChanged(CharSequence s, int start, int before, int count) { bearer.getText().clear(); }
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+                bearer.getText().clear();
+                remember.setChecked(false);
+            }
             public void afterTextChanged(Editable s) {}
         });
         connect = button(form, "Connect", this::connect);
@@ -112,6 +137,8 @@ public final class McpEvidenceActivity extends Activity {
     private void controls() {
         endpoint.setEnabled(client == null);
         bearer.setEnabled(client == null);
+        remember.setEnabled(client == null);
+        forget.setEnabled(client == null);
         connect.setEnabled(client == null);
         disconnect.setEnabled(client != null);
         for (int i = 0; i < tools.getChildCount(); i++) tools.getChildAt(i).setEnabled(!busy);
@@ -120,6 +147,8 @@ public final class McpEvidenceActivity extends Activity {
     private void connect() {
         if (client != null) return;
         final URL url;
+        final URI credentialScope;
+        final String rememberAfterSuccess;
         final McpDiscoveryClient next;
         try {
             URI uri = new URI(endpoint.getText().toString().trim());
@@ -130,11 +159,29 @@ public final class McpEvidenceActivity extends Activity {
                 throw new IllegalArgumentException();
             }
             url = uri.toURL();
-            String supplied = bearer.getText().toString();
+            credentialScope = uri;
+            String typed = bearer.getText().toString();
+            if (remember.isChecked() && !typed.isEmpty()) {
+                McpCredentialVault.scope(uri);
+                rememberAfterSuccess = typed;
+            } else {
+                rememberAfterSuccess = null;
+            }
+            String supplied = typed;
+            if (typed.isEmpty()) {
+                boolean remote;
+                try { McpCredentialVault.scope(uri); remote = true; }
+                catch (IllegalArgumentException ignored) { remote = false; }
+                if (remote) {
+                    String stored = vault.load(uri);
+                    if (stored != null) supplied = stored;
+                }
+            }
             next = supplied.isEmpty()
                     ? (BuildConfig.DEBUG && fixtureClient != null ? fixtureClient.create(url) : new McpDiscoveryClient(url))
                     : McpDiscoveryClient.authenticated(url, supplied);
             bearer.getText().clear();
+            remember.setChecked(false);
         } catch (Exception invalid) {
             endpoint.setError("Enter an HTTPS endpoint without credentials, a query or a fragment.");
             return;
@@ -156,6 +203,14 @@ public final class McpEvidenceActivity extends Activity {
                     controls();
                     status.setText(names.isEmpty() ? "No supported evidence tools. Disconnect to try another endpoint."
                             : "Connected. Choose a read-only tool.");
+                    if (!names.isEmpty() && rememberAfterSuccess != null) {
+                        try {
+                            vault.save(credentialScope, rememberAfterSuccess);
+                            status.setText("Connected. Bridge credential saved on this device.");
+                        } catch (Exception ignored) {
+                            status.setText("Connected. Could not save the Bridge credential.");
+                        }
+                    }
                 });
             } catch (Exception failure) {
                 runOnUiThread(() -> {
