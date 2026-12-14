@@ -40,10 +40,14 @@ public final class McpDiscoveryClient implements AutoCloseable {
     }
 
     public static McpDiscoveryClient authenticated(URL endpoint, String bearer) {
+        return authenticated(endpoint, bearer, null);
+    }
+
+    static McpDiscoveryClient authenticated(URL endpoint, String bearer, SSLSocketFactory fixtureTrust) {
         if (bearer == null || !bearer.matches("[A-Za-z0-9._~+/-]{1,2048}={0,2}")
                 || endpoint.getQuery() != null || endpoint.getPort() == 0 || endpoint.getPort() > 65535)
             throw new IllegalArgumentException("Invalid authenticated MCP endpoint or bearer token");
-        return new McpDiscoveryClient(endpoint, null, bearer);
+        return new McpDiscoveryClient(endpoint, fixtureTrust, bearer);
     }
 
     // Instrumentation may trust its own ephemeral loopback certificate.

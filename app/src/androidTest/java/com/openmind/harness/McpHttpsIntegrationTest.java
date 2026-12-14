@@ -250,4 +250,20 @@ public class McpHttpsIntegrationTest {
         assertEquals(1, tools.length());
         assertEquals(expected, tools.getJSONObject(0).getString("name"));
     }
+    @Test public void authenticatedEndpointRequiresTokenAndRetainsNativeApproval() throws Exception {
+        URL endpoint = new URL("https://127.0.0.1:18443/authenticated-json");
+        SSLSocketFactory trust = fixtureTrust();
+        try (McpDiscoveryClient missing = new McpDiscoveryClient(endpoint, trust)) {
+            assertThrows(java.io.IOException.class, missing::discover);
+        }
+        try (McpDiscoveryClient wrong = McpDiscoveryClient.authenticated(endpoint, "wrong-synthetic-token", trust)) {
+            assertThrows(java.io.IOException.class, wrong::discover);
+        }
+        try (McpDiscoveryClient accepted = McpDiscoveryClient.authenticated(endpoint, "synthetic-omh-token", trust)) {
+            assertEquals(5, accepted.discover().length());
+            assertThrows(SecurityException.class,
+                    () -> accepted.callEvidenceTool("omjb_status", null, (url, name, args) -> false));
+            accepted.close();
+        }
+    }
 }
