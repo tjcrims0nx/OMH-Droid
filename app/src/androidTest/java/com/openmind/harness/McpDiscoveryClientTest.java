@@ -28,6 +28,23 @@ public class McpDiscoveryClientTest {
         rejects("https:/mcp");
     }
 
+    @Test public void validatesCredentialEndpointBeforeNetwork() throws Exception {
+        McpDiscoveryClient.authenticated(new URL("https://example.org/mcp"), "synthetic-omh-token");
+        rejectsAuthenticated("http://example.org/mcp", "synthetic-omh-token");
+        rejectsAuthenticated("https://example.org/mcp?other=target", "synthetic-omh-token");
+        rejectsAuthenticated("https://example.org/mcp", "synthetic token");
+        rejectsAuthenticated("https://example.org/mcp", "");
+    }
+
+    private void rejectsAuthenticated(String endpoint, String token) throws Exception {
+        try {
+            McpDiscoveryClient.authenticated(new URL(endpoint), token);
+            fail("Unsafe authenticated MCP configuration accepted");
+        } catch (IllegalArgumentException expected) {
+            // Validation before opening a connection.
+        }
+    }
+
     private void rejects(String endpoint) throws Exception {
         try {
             new McpDiscoveryClient(new URL(endpoint));

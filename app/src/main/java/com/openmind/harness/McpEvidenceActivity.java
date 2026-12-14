@@ -4,6 +4,9 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.os.Bundle;
 import android.text.InputType;
+import android.text.Editable;
+import android.text.TextWatcher;
+import android.view.View;
 import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.EditText;
@@ -35,6 +38,7 @@ public final class McpEvidenceActivity extends Activity {
     ClientFactory fixtureClient;
     private volatile McpDiscoveryClient client;
     private EditText endpoint;
+    private EditText bearer;
     private Button connect;
     private Button disconnect;
     private LinearLayout tools;
@@ -63,6 +67,18 @@ public final class McpEvidenceActivity extends Activity {
         endpoint.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         endpoint.setHint("MCP HTTPS endpoint");
         form.addView(endpoint);
+        bearer = new EditText(this);
+        bearer.setSingleLine(true);
+        bearer.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        bearer.setSaveEnabled(false);
+        bearer.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        bearer.setHint("Optional MCP bearer token (not saved)");
+        form.addView(bearer);
+        endpoint.addTextChangedListener(new TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            public void onTextChanged(CharSequence s, int start, int before, int count) { bearer.getText().clear(); }
+            public void afterTextChanged(Editable s) {}
+        });
         connect = button(form, "Connect", this::connect);
         disconnect = button(form, "Disconnect", () -> {
             disconnect();
@@ -95,6 +111,7 @@ public final class McpEvidenceActivity extends Activity {
 
     private void controls() {
         endpoint.setEnabled(client == null);
+        bearer.setEnabled(client == null);
         connect.setEnabled(client == null);
         disconnect.setEnabled(client != null);
         for (int i = 0; i < tools.getChildCount(); i++) tools.getChildAt(i).setEnabled(!busy);
@@ -113,8 +130,11 @@ public final class McpEvidenceActivity extends Activity {
                 throw new IllegalArgumentException();
             }
             url = uri.toURL();
-            next = BuildConfig.DEBUG && fixtureClient != null
-                    ? fixtureClient.create(url) : new McpDiscoveryClient(url);
+            String supplied = bearer.getText().toString();
+            next = supplied.isEmpty()
+                    ? (BuildConfig.DEBUG && fixtureClient != null ? fixtureClient.create(url) : new McpDiscoveryClient(url))
+                    : McpDiscoveryClient.authenticated(url, supplied);
+            bearer.getText().clear();
         } catch (Exception invalid) {
             endpoint.setError("Enter an HTTPS endpoint without credentials, a query or a fragment.");
             return;

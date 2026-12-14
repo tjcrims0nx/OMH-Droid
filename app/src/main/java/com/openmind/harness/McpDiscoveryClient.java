@@ -21,6 +21,7 @@ public final class McpDiscoveryClient implements AutoCloseable {
     private static final int MAX_BODY = 1024 * 1024;
     private static final int MAX_LINE = 256 * 1024;
     private final URL endpoint;
+    private final String bearer;
     private final SSLSocketFactory socketFactory;
     private String session;
     private String version;
@@ -35,18 +36,30 @@ public final class McpDiscoveryClient implements AutoCloseable {
     }
 
     public McpDiscoveryClient(URL endpoint) {
-        this(endpoint, null);
+        this(endpoint, null, null);
+    }
+
+    public static McpDiscoveryClient authenticated(URL endpoint, String bearer) {
+        if (bearer == null || !bearer.matches("[A-Za-z0-9._~+/-]{1,2048}={0,2}")
+                || endpoint.getQuery() != null || endpoint.getPort() == 0 || endpoint.getPort() > 65535)
+            throw new IllegalArgumentException("Invalid authenticated MCP endpoint or bearer token");
+        return new McpDiscoveryClient(endpoint, null, bearer);
     }
 
     // Instrumentation may trust its own ephemeral loopback certificate.
     // The public constructor always uses the platform trust and hostname checks.
     McpDiscoveryClient(URL endpoint, SSLSocketFactory socketFactory) {
+        this(endpoint, socketFactory, null);
+    }
+
+    private McpDiscoveryClient(URL endpoint, SSLSocketFactory socketFactory, String bearer) {
         if (!"https".equalsIgnoreCase(endpoint.getProtocol()) ||
                 endpoint.getUserInfo() != null || endpoint.getRef() != null ||
                 endpoint.getHost().isEmpty()) {
             throw new IllegalArgumentException("An explicit HTTPS endpoint is required");
         }
         this.endpoint = endpoint;
+        this.bearer = bearer;
         this.socketFactory = socketFactory;
     }
 
@@ -103,6 +116,7 @@ public final class McpDiscoveryClient implements AutoCloseable {
         try {
             if (socketFactory != null) connection.setSSLSocketFactory(socketFactory);
             connection.setInstanceFollowRedirects(false);
+            if (bearer != null) connection.setRequestProperty("Authorization", "Bearer " + bearer);
             connection.setConnectTimeout(10000);
             connection.setReadTimeout(10000);
             connection.setRequestMethod("DELETE");
@@ -210,6 +224,7 @@ public final class McpDiscoveryClient implements AutoCloseable {
         try {
             if (socketFactory != null) connection.setSSLSocketFactory(socketFactory);
             connection.setInstanceFollowRedirects(false);
+            if (bearer != null) connection.setRequestProperty("Authorization", "Bearer " + bearer);
             connection.setConnectTimeout(10000);
             connection.setReadTimeout(10000);
             connection.setRequestMethod("POST");
