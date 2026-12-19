@@ -28,7 +28,7 @@ final class OpenUiHome extends WebView {
     OpenUiHome(MainActivity owner) {
         super(owner);
         this.owner = owner;
-        setBackgroundColor(0xff0b080e);
+        setBackgroundColor(0xff100d17);
         getSettings().setJavaScriptEnabled(true);
         getSettings().setAllowFileAccess(false);
         getSettings().setAllowContentAccess(false);
@@ -40,12 +40,13 @@ final class OpenUiHome extends WebView {
                         || !ORIGIN.getEncodedAuthority().equals(uri.getEncodedAuthority()) || path == null
                         || uri.getEncodedQuery() != null
                         || (request.isForMainFrame() && !"/index.html".equals(path))
-                        || (!"/index.html".equals(path) && !path.matches("/assets/[A-Za-z0-9][A-Za-z0-9_.-]*[.](js|css|woff2|svg)"))) {
+                        || (!"/index.html".equals(path) && !path.matches("/assets/[A-Za-z0-9][A-Za-z0-9_.-]*[.](js|css|woff2|svg|webp)"))) {
                     return denied();
                 }
                 String mime = path.endsWith(".js") ? "application/javascript"
                         : path.endsWith(".css") ? "text/css"
                         : path.endsWith(".woff2") ? "font/woff2"
+                        : path.endsWith(".webp") ? "image/webp"
                         : path.endsWith(".svg") ? "image/svg+xml"
                         : path.endsWith(".html") ? "text/html" : "application/octet-stream";
                 try {

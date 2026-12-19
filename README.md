@@ -2,7 +2,7 @@
 
 The Android home screen on this branch uses OpenUI components on React 19. It is built into the APK and opens without a connection to a Harness dashboard. Narrow screens use a compact menu; wide screens get a collapsible sidebar. Chat data remains local, and provider keys remain protected by Android Keystore. History itself is not encrypted.
 
-Settings, runtime discovery and Live Dashboard remain available from the home screen. Live Dashboard is a separate view of a connected Harness. The Android client does not run the full desktop Harness locally.
+The bundled chat opens automatically after its local Android message channel is ready. A small terminal panel shows real startup state; it is not a shell or a Linux boot screen. Desktop purple backgrounds, the dark-silver composer orb, and purple thinking/reply orbs are bundled from the [pinned desktop source](mobile-openui/desktop/UPSTREAM.md). Reduced motion renders a still scene. There is one primary workspace. Model configuration, MCP evidence, and an optional remote workspace are in Settings. Android does not run the full desktop Harness locally.
 
 Build with Node 22, JDK 17, Gradle 8.9 and Android SDK 35: `gradle :app:assembleDebug`. Gradle installs the pinned frontend dependencies and bundles the assets.
 
@@ -44,7 +44,7 @@ The native OpenUI interface (Kotlin + Jetpack Compose, Material 3, black/neon-pu
 
 Tap **Check runtime**, enter the HTTPS base address of your OMH gateway and its dedicated discovery token, then tap **Check**. The client reads the v1 readiness and capabilities endpoints. The token is used for that check and is not saved. Discovery grants no access to tasks, files or chat providers.
 
-**Live dashboard** opens a running harness's OpenUI dashboard inside the app.
+**Settings → Open paired workspace** opens a running harness's OpenUI dashboard inside the app.
 For a harness running on the device (for example in Termux), enter its exact
 loopback address and port, such as `http://127.0.0.1:4177`. For a remote
 OpenUI dashboard, use HTTPS and connect with its dashboard token when prompted.

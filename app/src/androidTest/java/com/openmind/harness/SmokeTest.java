@@ -235,6 +235,13 @@ public class SmokeTest {
                      ActivityScenario.launch(MainActivity.class)) {
             // Cold startup + native dashboard.
             assertDashboard(scenario);
+            untilHome(scenario, "document.querySelector('#startup').hidden "
+                    + "&& getComputedStyle(document.querySelector('.stage')).backgroundColor === 'rgb(16, 13, 23)' "
+                    + "&& !!document.querySelector('.composer .orb-black[aria-hidden=true]') "
+                    + "&& document.querySelector('.hero .brand').naturalWidth > 0");
+            untilHome(scenario, "(() => { const b = [...document.querySelectorAll('.suggestions button')]"
+                    + ".find(el => el.textContent.includes('Plan a project')); if (!b) return false; b.click(); return true })()");
+            untilHome(scenario, "document.querySelector('#composer').value === 'Plan a project'");
             // Exercise the actual React composer, not a detached native widget.
             untilHome(scenario, "(() => { const t = document.querySelector('#composer'); "
                     + "Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(t,'Hello smoke test'); "
@@ -272,6 +279,8 @@ public class SmokeTest {
                     + "if (b.disabled) return false; b.click(); return true })()");
             untilHome(scenario, "document.querySelector('.assistant .bubble')?.textContent.includes('mock openai reply') "
                     + "&& document.querySelector('#composer').value === ''");
+            untilHome(scenario, "document.querySelectorAll('article.assistant .orb-purple[data-drifting=true]').length === 1 "
+                    + "&& !document.querySelector('.assistant-waiting') && !!document.querySelector('.composer .orb-black')");
             screenshot("08-openui-native-launch-reply");
             untilHome(scenario, "(() => { const menu = document.querySelector('.menu-trigger'); "
                     + "if (innerWidth < 700 && menu.getAttribute('aria-expanded') !== 'true') menu.click(); "
@@ -396,12 +405,12 @@ public class SmokeTest {
                 if (p != null && p.x >= 0 && p.y >= 0
                         && p.x < frame.getWidth() && p.y < frame.getHeight()
                         && landscape == (frame.getWidth() > frame.getHeight())) {
-                    // The enabled send button is #651a90. Require its filled pixels at the
+                    // The desktop enabled send button is #d5a4ff. Require its filled pixels at the
                     // new viewport position, not just an orientation-correct screenshot size.
                     int pixel = frame.getPixel(p.x, p.y);
-                    if (Math.abs(android.graphics.Color.red(pixel) - 101) < 12
-                            && Math.abs(android.graphics.Color.green(pixel) - 26) < 12
-                            && Math.abs(android.graphics.Color.blue(pixel) - 144) < 12) {
+                    if (Math.abs(android.graphics.Color.red(pixel) - 213) < 12
+                            && Math.abs(android.graphics.Color.green(pixel) - 164) < 12
+                            && Math.abs(android.graphics.Color.blue(pixel) - 255) < 12) {
                         return frame;
                     }
                 }

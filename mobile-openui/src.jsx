@@ -2,12 +2,18 @@ import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Button } from '@openuidev/react-ui/Button';
 import '@openuidev/react-ui/defaults.css';
+import './desktop/visuals.css';
 import './style.css';
+import { ChatOrb } from './desktop/ComposerOrb';
+import logo from './desktop/app-icon.webp';
 
 const title = 'OpenMind Harness';
 let port;
 let state = { providers: [], selected: 0, messages: [], chats: [], activeChat: 0, busy: false, ready: false };
 const listeners = new Set();
+const boot = document.getElementById('startup');
+const startupLine = boot.querySelector('.terminal-message');
+startupLine.textContent = 'OpenUI loaded. Waiting for the Android message channel.';
 window.addEventListener('message', event => {
   if (event.data !== 'omh-home' || event.ports.length !== 1 || port) return;
   port = event.ports[0];
@@ -15,6 +21,7 @@ window.addEventListener('message', event => {
     state = { ...JSON.parse(data), ready: true };
     for (const listener of listeners) listener(state);
   };
+  startupLine.textContent = 'Channel connected. Loading saved workspace state.';
   action('state');
 });
 const action = (type, payload = {}) => port?.postMessage(JSON.stringify({ type, ...payload }));
@@ -35,12 +42,7 @@ function Icon({ name, size = 20 }) {
 }
 
 function Brand() {
-  return <svg className="brand" viewBox="0 0 40 40" aria-hidden="true" fill="none">
-    <path d="M20 2 36 11v18l-16 9L4 29V11Z" fill="#230d33" stroke="#8f1ad1" strokeWidth="1.5"/>
-    <path d="M20 5 33 12.5v15L20 35 7 27.5v-15Z" stroke="#bd47ff" strokeWidth="1.1"/>
-    <path d="m10 24 5-7 4 5 4-8 7 10-5-2-2 5-4-3-3 3-2-4Z" fill="#d45cff"/>
-    <path d="m7 16 4-2m17-4 4 3m-4 15 4-2m-19 5 5 3" stroke="#f0a8ff" strokeWidth="1.15"/>
-  </svg>;
+  return <img className="brand" src={logo} alt=""/>;
 }
 
 function App() {
@@ -71,10 +73,15 @@ function App() {
     setMenu(false);
     action(type, payload);
   }
+  React.useLayoutEffect(() => { boot.hidden = data.ready; }, [data.ready]);
+  if (!data.ready) return null;
+  let latestAssistant = -1;
+  for (let i = data.messages.length - 1; i >= 0; i--) {
+    if (data.messages[i].role === 'assistant') { latestAssistant = i; break; }
+  }
   const controls = <>
     <Button className="new-chat" type="button" onClick={() => nav('newChat')} disabled={!data.ready || data.busy}><Icon name="plus"/>New chat</Button>
     <button className="nav current" onClick={() => setMenu(false)}><Icon name="chat"/>Chat</button>
-    <button className="nav" onClick={() => nav('dashboard')}><Icon name="live"/>Live dashboard</button>
     <button className="nav" onClick={() => nav('runtime')}><Icon name="runtime"/>Check runtime</button>
     <button className="nav" onClick={() => nav('settings')}><Icon name="settings"/>Settings</button>
     {data.chats.some(Boolean) && <div className="recents"><p>Recent chats</p>{data.chats.map((chat, index) => chat &&
@@ -83,14 +90,14 @@ function App() {
         <Icon name="chat"/><span>{chat}</span>
       </button>)}</div>}
   </>;
-  return <div className={'shell' + (sidebar ? '' : ' collapsed')}>
+  return <div className={'shell native-design' + (sidebar ? '' : ' collapsed')}>
     <aside id="desktop-nav" aria-label="Tablet navigation">
       <div className="side-brand"><Brand/><strong>OpenMind<br/>Harness</strong>
         <button className="icon" aria-label="Collapse sidebar" onClick={() => setSidebar(false)}><Icon name="collapse"/></button>
       </div>
       {controls}
     </aside>
-    <main>
+    <main className="stage">
       <header>
         <button className="icon menu-trigger" aria-label="Navigation menu" aria-expanded={menu}
           onClick={() => { if (matchMedia('(min-width: 700px)').matches && !sidebar) setSidebar(true); else setMenu(!menu); }}>
@@ -104,23 +111,28 @@ function App() {
         <button className="icon settings" aria-label="Settings" onClick={() => nav('settings')}><Icon name="settings"/></button>
       </header>
       {menu && <nav className="popover" aria-label="Chat navigation">{controls}</nav>}
-      <section className="conversation" ref={scroll} aria-label="Conversation">
+      <section className="conversation" ref={scroll} role="log" aria-label="Conversation">
         {data.messages.length === 0 && <div className="hero">
           <div className="halo"><Brand/></div>
-          <h1>How can OpenMind Harness<br className="wide-break"/> help today?</h1>
-          <p>{data.ready ? 'Start a conversation or choose a provider in Settings.' : 'Starting OpenMind…'}</p>
+          <h1>What can I help you build?</h1>
+          <p>Start a conversation with your chosen AI model.</p>
+          <div className="suggestions">{['Plan a project', 'Review some code', 'Explain a concept'].map(prompt =>
+            <button key={prompt} type="button" onClick={() => { setDraft(prompt); input.current?.focus(); }}>
+              {prompt}<svg className="suggestion-arrow" aria-hidden="true" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.15"><path d="M3 9 9 3M4 3h5v5"/></svg>
+            </button>)}</div>
         </div>}
         {data.messages.map((message, index) => <article key={index} className={message.role === 'user' ? 'user' : 'assistant'}>
-          {message.role !== 'user' && <Brand/>}
+          {message.role === 'assistant' && <span className="assistant-byline"><ChatOrb variant="purple" drifting={index === latestAssistant}/><span>Assistant</span></span>}
           <p className="bubble">{message.content}</p>
           {message.role === 'user' && <Icon name="person" size={27}/>}
         </article>)}
-        {data.busy && <p className="busy" role="status">Waiting for reply…</p>}
+        {data.busy && <div className="assistant-waiting busy" role="status"><span className="assistant-byline"><ChatOrb variant="purple" active/>Waiting for reply…</span></div>}
       </section>
       {data.status && <p className="status" role="status">{data.status}</p>}
-      <form className="composer" onSubmit={event => { event.preventDefault(); if (draft.trim() && !data.busy) action('send', { text: draft }); }}>
+      <form className="composer" data-native-design="true" aria-busy={data.busy} onSubmit={event => { event.preventDefault(); if (draft.trim() && !data.busy) action('send', { text: draft }); }}>
+        <div className="liquid-compose-input"><ChatOrb variant="black"/>
         <textarea id="composer" ref={input} rows="1" maxLength={10000} aria-label={'Message ' + title} placeholder={'Message ' + title + '…'} value={draft}
-          onChange={event => { event.target.style.height = ''; setDraft(event.target.value); }}/>
+          onChange={event => { event.target.style.height = ''; setDraft(event.target.value); }}/></div>
         <Button className="send" type="submit" aria-label="Send" disabled={!data.ready || data.busy || !draft.trim()}><Icon name="send"/></Button>
       </form>
     </main>

@@ -26,7 +26,7 @@ public class MainActivity extends Activity {
  }
  private void showOpenUi() {
   android.widget.FrameLayout host = new android.widget.FrameLayout(this);
-  host.setBackgroundColor(0xff0b080e);
+  host.setBackgroundColor(0xff100d17);
   host.setOnApplyWindowInsetsListener((view, insets) -> {
    if (Build.VERSION.SDK_INT >= 30) {
     android.graphics.Insets padding = insets.getInsets(
@@ -66,9 +66,10 @@ public class MainActivity extends Activity {
 
  private void showSettings() {
   new AlertDialog.Builder(this).setTitle("Settings")
-      .setItems(new String[]{"Provider settings", "MCP evidence"}, (dialog, item) -> {
+      .setItems(new String[]{"Provider settings", "MCP evidence", "Open paired workspace"}, (dialog, item) -> {
        if (item == 0) configure();
-       else startActivity(new Intent(this, McpEvidenceActivity.class));
+       else if (item == 1) startActivity(new Intent(this, McpEvidenceActivity.class));
+       else if (item == 2) openLiveDashboard();
       }).show();
  }
 
@@ -120,7 +121,6 @@ public class MainActivity extends Activity {
    switch (request.optString("type")) {
     case "state": publish(false); break;
     case "settings": showSettings(); break;
-    case "dashboard": openLiveDashboard(); break;
     case "runtime": checkRuntime(); break;
     case "newChat": newChat(); break;
     case "chat": selectChat(index); break;

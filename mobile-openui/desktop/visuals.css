@@ -1,0 +1,108 @@
+/* Exact excerpts from the pinned desktop styles. See UPSTREAM.md. */
+.stage::before,.stage::after{
+ content:"";position:absolute;inset:-12%;z-index:-1;pointer-events:none;
+}
+@keyframes omh-current-cyan{
+ from{transform:translate(-4%,-4%) rotate(-4deg)}
+ to{transform:translate(5%,4%) rotate(3deg)}
+}
+@keyframes omh-current-violet{
+ from{transform:translate(4%,3%) rotate(2deg)}
+ to{transform:translate(-4%,-4%) rotate(-4deg)}
+}
+@media(prefers-reduced-motion:no-preference){
+ .stage::before{animation:omh-current-cyan 11s ease-in-out -4s infinite alternate}
+ .stage::after{animation:omh-current-violet 15s ease-in-out -9s infinite alternate}
+}
+.native-design{
+ --preview-base:#100d17;--preview-panel:#191421;--preview-raised:#241d30;
+ --preview-line:#362c43;--preview-ink:#f3eff8;--preview-muted:#bcb2c8;--preview-accent:#d5a4ff;
+ font-family:ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+ color:var(--preview-ink);background:var(--preview-base);color-scheme:dark;
+}
+.native-design .stage{background:var(--preview-base)}
+.native-design .stage::before{
+ background:radial-gradient(ellipse 89% 32% at 13% 66%,transparent 78%,#7e42c429 79%,transparent 86%),
+ radial-gradient(ellipse at 15% 75%,#30204799,transparent 58%);
+}
+.native-design .stage::after{
+ background:radial-gradient(ellipse 83% 36% at 93% 25%,transparent 76%,#aa61df35 77%,transparent 88%),
+ radial-gradient(ellipse at 92% 26%,#44245b99,transparent 54%);
+}
+/* Liquid chrome scene lives inside the native chat composer only. */
+.native-design .composer[data-native-design="true"]{
+ position:relative;isolation:isolate;overflow:hidden;
+ background:linear-gradient(125deg,#1b1824,#17131f 55%,#1c1628);
+}
+.composer[data-native-design="true"]::before{
+ content:"";position:absolute;z-index:-1;pointer-events:none;inset:0;
+ background:radial-gradient(ellipse at 8% 42%,#c6d6f529,transparent 50%),
+ linear-gradient(152deg,transparent 32%,#aba9cf15 39%,transparent 52%);
+ opacity:.65;
+}
+.liquid-compose-input{
+ display:grid;grid-template-columns:42px minmax(0,1fr);align-items:start;
+ column-gap:10px;position:relative;
+}
+.liquid-compose-input textarea{min-width:0;margin:0;align-self:stretch;padding-top:7px}
+.composer-orb{
+ width:42px;height:42px;align-self:start;position:relative;display:block;pointer-events:none;
+}
+.composer-orb canvas,.composer-orb-fallback{position:absolute;inset:0;width:100%;height:100%}
+.composer-orb canvas{opacity:0}
+.composer-orb[data-renderer="webgpu"] canvas{opacity:1}
+.composer-orb[data-renderer="webgpu"] .composer-orb-fallback{visibility:hidden}
+.composer-orb-fallback{
+ inset:3px;width:auto;height:auto;overflow:hidden;border-radius:50%;clip-path:circle(50%);isolation:isolate;
+ background:
+  radial-gradient(ellipse at 33% 17%,#fcfcffd9,transparent 24%),
+  radial-gradient(ellipse at 73% 83%,#bfd2ed8f,transparent 45%),
+  conic-gradient(from 28deg at 52% 46%,#242837,#aebbd4 13%,#434b61 24%,#f4f7fb 32%,#707a90 46%,#1d2130 65%,#c1c8db 77%,#68718a 91%,#242837);
+ box-shadow:inset 0 0 0 1px #e0e8fc65,inset 0 -4px 11px #0a0a13b5,0 0 15px #c0caff2e;
+}
+.composer-orb-fallback::after{
+ content:"";position:absolute;inset:-28%;border-radius:50%;
+ background:conic-gradient(from 75deg,transparent,#f6f9ff70 15%,transparent 33%,#05061288 49%,transparent 69%,#d3e1ff93 85%,transparent);
+ mix-blend-mode:screen;
+}
+.composer[data-native-design="true"] .compose-row{margin-inline-start:52px}
+@media(prefers-reduced-motion:no-preference){
+ .orb-purple[data-active="true"] .composer-orb-fallback::after{animation:composer-orb-tide 1.9s linear infinite}
+}
+@keyframes composer-orb-tide{to{transform:rotate(360deg)}}
+@media(max-width:600px){
+ .liquid-compose-input{grid-template-columns:36px minmax(0,1fr);column-gap:8px}
+ .composer-orb{width:36px;height:36px}
+ .composer[data-native-design="true"] .compose-row{margin-inline-start:44px}
+}
+
+.native-design .assistant-byline{display:flex;align-items:center;gap:8px;min-height:31px}
+.assistant-byline .orb-purple{width:31px;height:31px;flex:0 0 31px;align-self:center}
+.orb-purple .composer-orb-fallback{
+ inset:2px;
+ background:
+  radial-gradient(ellipse at 29% 17%,#f9e3ffd9,transparent 25%),
+  radial-gradient(ellipse at 73% 83%,#bd39fcbd,transparent 45%),
+  conic-gradient(from 25deg at 53% 47%,#240a46,#cb73ff 12%,#6924c9 25%,#fbe5ff 32%,#a837f4 45%,#260842 65%,#e88aff 77%,#781bab 90%,#240a46);
+ box-shadow:inset 0 0 0 1px #dc8cff90,inset 0 -4px 9px #23043cbb,0 0 14px #ac2cfa8a;
+}
+.assistant-waiting .assistant-byline{margin-bottom:0}
+
+/* Let the newest reply keep a quiet chrome shimmer without holding a GPU device. */
+@media(prefers-reduced-motion:no-preference){
+ .orb-purple[data-drifting="true"] .composer-orb-fallback{animation:composer-orb-tide 5.2s linear infinite}
+}
+
+/* Black chrome: a dark sphere with a reflected strip, not a glowing status light. */
+.orb-black .composer-orb-fallback{
+ background:
+  radial-gradient(ellipse at 70% 88%,#abb5c350,transparent 47%),
+  conic-gradient(from 26deg at 53% 47%,#08090e,#2a303a 12%,#07080b 26%,#6a7484 34%,#181c25 49%,#030405 63%,#5a6274 78%,#151820 90%,#08090e);
+ box-shadow:inset 0 0 0 1px #b4bccb73,inset 0 -5px 10px #000c,0 1px 7px #0008;
+}
+.orb-black .composer-orb-fallback::after{
+ background:conic-gradient(from 36deg,transparent 5%,#eaf3ff94 12%,#b1bfdb3d 18%,transparent 29%,#50627d58 52%,transparent 65%,#c5d2e66b 80%,transparent 91%);
+}
+@media(prefers-reduced-motion:no-preference){
+ .orb-black .composer-orb-fallback::after{animation:composer-orb-tide 3.8s linear infinite}
+}
