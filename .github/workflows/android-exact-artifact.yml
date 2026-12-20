@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/android-exact-artifact.yml'
       - 'tests/exact-apk/**'
+      - 'tests/termux-installed/java/com/openmind/harness/InstalledTermuxTest.java'
 permissions:
   contents: read
 jobs:

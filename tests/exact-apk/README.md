@@ -1,9 +1,10 @@
 # Exact Android APK byte gate (isolated preview branch)
 
 The exact workflow runs on the approved test/android-native-chat branch only
-when its own YAML or tests/exact-apk changes. Proof-only changes do not also
-start the ordinary workflow. App, Gradle, legacy test and fixture changes
-still trigger the ordinary gate, including when bundled with proof changes.
+when its own YAML, tests/exact-apk, or the one shared installed-Termux
+instrumentation class changes. Those proof-only changes do not also start
+the ordinary workflow. App, Gradle and all other legacy test and fixture
+changes still trigger the ordinary gate, including when bundled with proof changes.
 The ordinary workflow file itself is ignored by its push trigger to avoid a
 duplicate for the bootstrap filter edit; validate legacy-YAML-only edits by
 manual dispatch. A new workflow cannot be manually dispatched before it exists on

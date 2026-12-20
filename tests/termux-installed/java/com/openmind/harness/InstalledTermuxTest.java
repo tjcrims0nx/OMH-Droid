@@ -3,6 +3,7 @@ package com.openmind.harness;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.os.SystemClock;
 import android.view.KeyCharacterMap;
 import android.view.KeyEvent;
 import android.app.Instrumentation;
@@ -58,8 +59,14 @@ public class InstalledTermuxTest {
             KeyEvent[] keys=KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD).getEvents(input.toCharArray());
             assertNotNull("Test keyboard cannot encode the fixed arithmetic expression",keys);
             assertEquals(TERMUX, d.getCurrentPackageName());
-            for (KeyEvent e : keys) {
-                assertTrue("Operator keyboard event rejected",instrumentation.getUiAutomation().injectInputEvent(e,true));
+            for (int index = 0; index < keys.length; index++) {
+                KeyEvent key = keys[index];
+                // KeyCharacterMap timestamps the batch at once; later synchronous arrivals can expire.
+                // Mirror Android Instrumentation.sendStringSync's refresh before each real key event.
+                KeyEvent fresh = KeyEvent.changeTimeRepeat(key, SystemClock.uptimeMillis(), key.getRepeatCount());
+                assertTrue("Operator keyboard event " + (index + 1) + "/" + keys.length
+                    + " rejected: " + KeyEvent.keyCodeToString(fresh.getKeyCode()),
+                    instrumentation.getUiAutomation().injectInputEvent(fresh, true));
             }
             assertTrue(d.pressEnter());
             BySelector answer=By.res(TERMUX,"terminal_view").descContains(expected);
