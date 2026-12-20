@@ -1,0 +1,715 @@
+package com.openmind.harness
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.content.SharedPreferences
+import android.graphics.Color
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.provider.OpenableColumns
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.text.InputType
+import android.util.Base64
+import android.view.Gravity
+import android.view.ViewTreeObserver
+import android.view.WindowInsets
+import android.widget.Button
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
+import java.io.IOException
+import java.security.KeyStore
+import java.util.concurrent.atomic.AtomicBoolean
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+import org.json.JSONArray
+import org.json.JSONException
+import org.json.JSONObject
+
+class MainActivity : Activity() {
+    private val purple = 0xffb77aff.toInt()
+    private val bg = 0xff100d16.toInt()
+    lateinit var prefs: SharedPreferences
+    private var selectedProvider = 0
+    @JvmField var busy = false
+    @JvmField var history = JSONArray()
+    @JvmField var phase = "idle"
+
+    @Volatile private var closed = false
+    private val names = arrayOf("OpenAI-compatible", "Anthropic")
+    private var screen: NativeChatScreen? = null
+    private var request: NativeChatTransport? = null
+    private var pairing: NativeChatTransport? = null
+    private var runtimeProviders = JSONArray()
+    private var partial = ""
+    private var generation = 0
+    private var pickerGeneration = -1
+    private var attachmentGeneration = 0
+    private var readingAttachment = false
+    private var restored = false
+    private var currentDeltas: StringBuilder? = null
+    private val attachments = mutableListOf<ChatAttachment>()
+    private var chats = JSONArray()
+    private var currentChat = 0
+    private var status = ""
+
+    private fun dp(x: Int) = (x * resources.displayMetrics.density).toInt()
+    private fun text(value: String, size: Int) = TextView(this).apply {
+        text = value
+        textSize = size.toFloat()
+        setTextColor(Color.WHITE)
+    }
+    fun prefix(): String = if (selectedProvider == 1) "anthropic" else "openai"
+
+    override fun onCreate(state: Bundle?) {
+        super.onCreate(state)
+        prefs = getSharedPreferences("omh", MODE_PRIVATE)
+        showOpenUi()
+    }
+
+    private fun restoreWorkspace() {
+        selectedProvider = prefs.getInt("selected", 0).coerceIn(0, names.lastIndex)
+        restoreChats()
+        try {
+            runtimeProviders = JSONArray(prefs.getString("pairedCatalog", "[]"))
+            val saved = prefs.getString("selectedRuntimeId", "")
+            for (i in 0 until runtimeProviders.length()) {
+                if (saved == runtimeProviders.getJSONObject(i).getString("id")) selectedProvider = i + names.size
+            }
+        } catch (_: JSONException) {
+            runtimeProviders = JSONArray()
+            selectedProvider = prefs.getInt("selected", 0).coerceIn(0, names.lastIndex)
+        }
+    }
+
+    fun selectProvider(index: Int) {
+        if (busy || index !in 0 until names.size + runtimeProviders.length()) return
+        if (index != selectedProvider) clearAttachments()
+        selectedProvider = index
+        prefs.edit().putInt("selected", if (index < names.size) index else 0)
+            .putString("selectedRuntimeId", if (isRuntime()) runtimeProvider().optString("id") else "")
+            .apply()
+        publish(false)
+    }
+
+    private fun showOpenUi() {
+        val host = FrameLayout(this).apply { setBackgroundColor(0xff100d17.toInt()) }
+        host.setOnApplyWindowInsetsListener { view, insets ->
+            if (Build.VERSION.SDK_INT >= 30) {
+                val padding = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
+                view.setPadding(padding.left, padding.top, padding.right, padding.bottom)
+            }
+            insets
+        }
+        try {
+            val opening = NativeChatScreen(this, ::handleNativeCommand)
+            screen = opening
+            host.addView(opening.view(), FrameLayout.LayoutParams(-1, -1))
+            setContentView(host)
+            host.requestApplyInsets()
+            if (restored) {
+                publish(false)
+                return
+            }
+            // Show the real local startup panel while saved state is restored.
+            host.viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
+                override fun onPreDraw(): Boolean {
+                    if (host.viewTreeObserver.isAlive) host.viewTreeObserver.removeOnPreDrawListener(this)
+                    host.post {
+                        if (!closed && screen === opening) {
+                            restoreWorkspace()
+                            restored = true
+                            publish(false)
+                        }
+                    }
+                    return true
+                }
+            })
+        } catch (_: RuntimeException) { showOpenUiFailure() }
+    }
+
+    fun showOpenUiFailure() {
+        if (closed) return
+        screen = null
+        val error = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(24), dp(24), dp(24), dp(24))
+            setBackgroundColor(bg)
+            addView(this@MainActivity.text("OpenUI unavailable. Your saved chats are unchanged.", 18))
+            addView(Button(this@MainActivity).apply {
+                text = "Retry OpenUI"
+                setTextColor(purple)
+                setOnClickListener { showOpenUi() }
+            })
+        }
+        setContentView(error)
+    }
+
+    private fun showSettings() {
+        AlertDialog.Builder(this).setTitle("Settings")
+            .setItems(arrayOf("Provider settings", "MCP evidence", "Open paired workspace", "Pair native chat runtime", "Runtime discovery", "Open Termux")) { _, item ->
+                when (item) {
+                    0 -> if (isRuntime()) pairRuntime() else configure()
+                    1 -> startActivity(Intent(this, McpEvidenceActivity::class.java))
+                    2 -> openLiveDashboard()
+                    3 -> pairRuntime()
+                    4 -> checkRuntime()
+                    5 -> TermuxHandoff.offer(this)
+                }
+            }.show()
+    }
+
+    private fun restoreChats() {
+        chats = try { JSONArray(prefs.getString("nativeChatThreads", "[]")) } catch (_: JSONException) { JSONArray() }
+        currentChat = prefs.getInt("nativeActiveChat", 0).coerceIn(0, maxOf(0, chats.length() - 1))
+        val restoredHistory = chats.optJSONArray(currentChat)
+        if (restoredHistory != null) {
+            history = restoredHistory
+        } else {
+            history = try { JSONArray(prefs.getString("history", "[]")) } catch (_: JSONException) { JSONArray() }
+            chats = JSONArray().put(history)
+            currentChat = 0
+        }
+    }
+
+    private fun saveChats() {
+        prefs.edit().putString("history", history.toString()).putString("nativeChatThreads", chats.toString())
+            .putInt("nativeActiveChat", currentChat).apply()
+    }
+
+    private fun resetChatPresentation() {
+        status = ""
+        partial = ""
+        phase = "idle"
+        clearAttachments()
+    }
+
+    private fun selectChat(index: Int) {
+        val target = chats.optJSONArray(index) ?: return
+        if (busy || index == currentChat) return
+        currentChat = index
+        history = target
+        resetChatPresentation()
+        saveChats()
+        publish(true)
+    }
+
+    private fun newChat() {
+        if (busy) return
+        if (history.length() > 0) {
+            history = JSONArray()
+            currentChat = chats.length()
+            chats.put(history)
+            saveChats()
+        }
+        resetChatPresentation()
+        publish(true)
+    }
+
+    private fun isRuntime() = selectedProvider - names.size in 0 until runtimeProviders.length()
+    private fun runtimeProvider(): JSONObject = runtimeProviders.getJSONObject(selectedProvider - names.size)
+
+    fun handleNativeCommand(type: String?, payload: JSONObject?) {
+        if (closed || type == null) return
+        val index = payload?.optInt("index", -1) ?: -1
+        when (type) {
+            "state" -> publish(false)
+            "settings" -> showSettings()
+            "runtime" -> checkRuntime()
+            "pair" -> pairRuntime()
+            "newChat" -> newChat()
+            "chat" -> selectChat(index)
+            "provider" -> selectProvider(index)
+            "send" -> payload?.let { submit(it.optString("text", "")) }
+            "stop" -> cancelRequest()
+            "pickAttachment" -> pickAttachment()
+            "removeAttachment" -> if (!busy && index in attachments.indices) {
+                attachments.removeAt(index); publish(false)
+            }
+        }
+    }
+
+    private fun publish(clearDraft: Boolean) {
+        val view = screen ?: return
+        try {
+            val titles = JSONArray()
+            for (i in 0 until chats.length()) {
+                val title = chats.optJSONArray(i)?.optJSONObject(0)?.optString("content", "")?.trim().orEmpty()
+                titles.put(if (title.length > 54) title.take(54) + "…" else title)
+            }
+            val providerNames = JSONArray(names.toList())
+            for (i in 0 until runtimeProviders.length()) {
+                providerNames.put("Harness · " + runtimeProviders.getJSONObject(i).getString("label"))
+            }
+            val files = JSONArray(attachments.map { it.name })
+            view.render(JSONObject().put("providers", providerNames).put("attachments", files)
+                .put("attachmentsAllowed", isRuntime() && !readingAttachment && !busy)
+                .put("partial", partial).put("phase", phase).put("selected", maxOf(0, selectedProvider))
+                .put("messages", history).put("chats", titles).put("activeChat", currentChat)
+                .put("busy", busy).put("status", status).put("clearDraft", clearDraft))
+        } catch (_: JSONException) { /* Outbound values are local primitives. */ }
+    }
+
+    private fun form() = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dp(20), 0, dp(20), 0)
+    }
+
+    private fun field(form: LinearLayout, label: String, value: String?) = EditText(this).apply {
+        hint = label
+        setText(value)
+        form.addView(this)
+    }
+
+    private fun secretField(form: LinearLayout, label: String) = field(form, label, "").apply {
+        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        isSaveEnabled = false
+    }
+
+    private fun openLiveDashboard() {
+        val form = form()
+        val address = field(form, "Dashboard URL", prefs.getString("liveDashboardUrl", "")).apply {
+            setSingleLine(true)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+        }
+        val dialog = AlertDialog.Builder(this).setTitle("Connect to live dashboard").setView(form)
+            .setNegativeButton("Cancel", null).setPositiveButton("Open", null).create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                try {
+                    val url = LiveDashboardActivity.address(address.text.toString())
+                    prefs.edit().putString("liveDashboardUrl", url.toASCIIString()).apply()
+                    dialog.dismiss()
+                    startActivity(Intent(this, LiveDashboardActivity::class.java).putExtra("address", url.toASCIIString()))
+                } catch (_: IllegalArgumentException) { address.error = "Enter a local loopback or HTTPS dashboard URL." }
+            }
+        }
+        dialog.show()
+    }
+
+    private fun checkRuntime() {
+        val form = form()
+        val address = field(form, "HTTPS runtime address", "")
+        val credential = secretField(form, "Discovery token")
+        val result = text("", 14)
+        form.addView(result)
+        val dialog = AlertDialog.Builder(this).setTitle("Runtime discovery").setView(form)
+            .setNegativeButton("Close", null).setPositiveButton("Check", null).create()
+        dialog.setOnShowListener {
+            val submit = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+            submit.setOnClickListener {
+                val base = address.text.toString()
+                val token = credential.text.toString()
+                submit.isEnabled = false
+                result.text = "Checking runtime…"
+                Thread({
+                    val outcome = try { RuntimeDiscovery.check(base, token) }
+                    catch (_: Exception) { "Discovery check failed. Verify the address, discovery token and runtime availability." }
+                    runOnUiThread {
+                        if (!closed && dialog.isShowing) {
+                            result.text = outcome
+                            submit.isEnabled = true
+                        }
+                    }
+                }, "omh-discovery").start()
+            }
+        }
+        dialog.show()
+    }
+
+    private fun key(): SecretKey {
+        val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        if (!store.containsAlias("omh-key")) {
+            val generator = KeyGenerator.getInstance("AES", "AndroidKeyStore")
+            generator.init(KeyGenParameterSpec.Builder("omh-key", KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .build())
+            generator.generateKey()
+        }
+        return store.getKey("omh-key", null) as SecretKey
+    }
+
+    @Throws(Exception::class)
+    fun encrypt(value: String): String = Cipher.getInstance("AES/GCM/NoPadding").let {
+        it.init(Cipher.ENCRYPT_MODE, key())
+        Base64.encodeToString(it.iv, Base64.NO_WRAP) + ":" + Base64.encodeToString(it.doFinal(value.toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
+    }
+
+    @Throws(Exception::class)
+    fun decrypt(value: String): String {
+        if (value.isEmpty()) return ""
+        val parts = value.split(':', limit = 2)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, Base64.decode(parts[0], Base64.NO_WRAP)))
+        return String(cipher.doFinal(Base64.decode(parts[1], Base64.NO_WRAP)), Charsets.UTF_8)
+    }
+
+    fun configure(): AlertDialog? {
+        if (busy) return null
+        val prefix = prefix()
+        val form = form()
+        val url = field(form, "HTTPS base URL", prefs.getString(prefix + "url",
+            if (prefix == "anthropic") "https://api.anthropic.com/v1" else "https://api.openai.com/v1"))
+        val model = field(form, "Model ID", prefs.getString(prefix + "model", ""))
+        val token = secretField(form, if (prefs.contains(prefix + "key")) "API key (saved)" else "API key")
+        val dialog = AlertDialog.Builder(this).setTitle("Provider settings").setView(form)
+            .setNegativeButton("Cancel", null)
+            .setNeutralButton("Remove") { _, _ ->
+                prefs.edit().remove(prefix + "url").remove(prefix + "model").remove(prefix + "key").apply()
+            }.setPositiveButton("Save", null).create()
+        dialog.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        dialog.show()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            try {
+                val endpoint = NativeChatTransport.address(url.text.toString(), false, BuildConfig.DEBUG).toString()
+                val selectedModel = model.text.toString().trim()
+                require(selectedModel.isNotEmpty() && model.length() <= 256)
+                if (token.length() == 0) require(prefs.contains(prefix + "key") && pref(prefix + "url") == endpoint)
+                val edit = prefs.edit().putString(prefix + "url", endpoint).putString(prefix + "model", selectedModel)
+                if (token.length() > 0) edit.putString(prefix + "key", encrypt(token.text.toString()))
+                check(edit.commit())
+                dialog.dismiss()
+            } catch (_: Exception) { url.error = "Enter a valid HTTPS URL and model; re-enter the key when changing the URL" }
+        }
+        return dialog
+    }
+
+    private fun pref(name: String) = prefs.getString(name, "").orEmpty()
+
+    private fun pairRuntime() {
+        if (busy || closed) return
+        val form = form()
+        val previous = pref("pairedOrigin")
+        val address = field(form, "Trusted HTTPS origin", previous).apply {
+            setSingleLine()
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+        }
+        val credential = field(form, if (previous.isEmpty()) "Runtime access token" else "Runtime access token (saved)", "").apply {
+            setSingleLine()
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            isSaveEnabled = false
+        }
+        val result = text("Connect only to your own trusted Harness. Provider keys stay separate.", 14)
+        form.addView(result)
+        val dialog = AlertDialog.Builder(this).setTitle("Pair native chat runtime").setView(form)
+            .setNegativeButton("Cancel", null)
+            .setNeutralButton("Disconnect") { _, _ ->
+                prefs.edit().remove("pairedOrigin").remove("pairedSecret").remove("pairedCatalog").remove("selectedRuntimeId").apply()
+                runtimeProviders = JSONArray()
+                clearAttachments()
+                selectProvider(0)
+            }.setPositiveButton("Connect", null).create()
+        dialog.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        dialog.setOnDismissListener {
+            pairing?.cancel()
+            pairing = null
+        }
+        dialog.setOnShowListener {
+            val connect = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+            connect.setOnClickListener onConnect@{
+                val root: String
+                val token: String
+                val encrypted: String
+                try {
+                    root = NativeChatTransport.address(address.text.toString(), true, false).toASCIIString()
+                    token = when {
+                        credential.length() > 0 -> credential.text.toString()
+                        root == previous -> decrypt(pref("pairedSecret"))
+                        else -> ""
+                    }
+                    require(token.matches(Regex("[A-Za-z0-9_-]{32,128}")))
+                    encrypted = encrypt(token)
+                } catch (_: Exception) {
+                    result.text = "Enter the root HTTPS address and its runtime token. Changing hosts requires a new token."
+                    return@onConnect
+                }
+                val run = NativeChatTransport()
+                pairing = run
+                connect.isEnabled = false
+                result.text = "Checking available models…"
+                Thread({
+                    try {
+                        val catalog = run.catalog(root, token)
+                        runOnUiThread publishCatalog@{
+                            if (closed || pairing !== run || !dialog.isShowing) return@publishCatalog
+                            if (catalog.length() == 0) {
+                                result.text = "No models are configured on this runtime."
+                                connect.isEnabled = true
+                                return@publishCatalog
+                            }
+                            val saved = prefs.edit().putString("pairedOrigin", root).putString("pairedSecret", encrypted)
+                                .putString("pairedCatalog", catalog.toString()).commit()
+                            if (!saved) {
+                                result.text = "Could not save this pairing."
+                                connect.isEnabled = true
+                                return@publishCatalog
+                            }
+                            clearAttachments()
+                            runtimeProviders = catalog
+                            pairing = null
+                            selectProvider(names.size)
+                            dialog.dismiss()
+                        }
+                    } catch (_: Exception) {
+                        runOnUiThread {
+                            if (!closed && pairing === run && dialog.isShowing) {
+                                result.text = "Could not verify the HTTPS runtime and its catalog."
+                                connect.isEnabled = true
+                            }
+                        }
+                    }
+                }, "omh-pair").start()
+            }
+        }
+        dialog.show()
+    }
+
+    private fun clearAttachments() {
+        attachments.clear()
+        attachmentGeneration++
+        readingAttachment = false
+    }
+
+    private fun pickAttachment() {
+        if (busy || readingAttachment) return
+        if (!isRuntime()) {
+            status = "Files require a paired Harness runtime. Personal model endpoints are text-only."
+            publish(false)
+            return
+        }
+        if (attachments.size >= 8) {
+            status = "Maximum 8 files per message."
+            publish(false)
+            return
+        }
+        pickerGeneration = attachmentGeneration
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+            .putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("text/*", "application/pdf", "image/png", "image/jpeg", "image/gif", "image/webp"))
+        try { startActivityForResult(intent, PICK_ATTACHMENT) }
+        catch (_: ActivityNotFoundException) { status = "No document picker is available."; publish(false) }
+    }
+
+    @Deprecated("Uses the platform document picker for the existing native activity.")
+    override fun onActivityResult(code: Int, result: Int, data: Intent?) {
+        super.onActivityResult(code, result, data)
+        if (code != PICK_ATTACHMENT || result != RESULT_OK || pickerGeneration != attachmentGeneration || !isRuntime() || busy) return
+        val uri = data?.data ?: return
+        if (uri.scheme != "content") return
+        val gen = attachmentGeneration
+        readingAttachment = true
+        publish(false)
+        val remaining = NativeChatTransport.MAX_BYTES - attachments.sumOf { it.bytes.size }
+        val provider = runtimeProvider().optString("id")
+        Thread({
+            try {
+                val name = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+                    if (it.moveToFirst()) it.getString(0) else null
+                }
+                val mediaType = contentResolver.getType(uri)
+                val entry = contentResolver.openInputStream(uri)?.use {
+                    ChatAttachment(name, mediaType, NativeChatTransport.readBounded(it, remaining))
+                } ?: throw IOException()
+                if (!entry.supports(provider)) throw IOException()
+                runOnUiThread {
+                    if (!closed && attachmentGeneration == gen) {
+                        readingAttachment = false
+                        attachments.add(entry)
+                        status = "File staged locally. Nothing is sent until you confirm Send."
+                        publish(false)
+                    }
+                }
+            } catch (_: Exception) {
+                runOnUiThread {
+                    if (!closed && attachmentGeneration == gen) {
+                        readingAttachment = false
+                        status = "Cannot attach this file. Check its type, size and selected model."
+                        publish(false)
+                    }
+                }
+            }
+        }, "omh-file").start()
+    }
+
+    fun submit(message: String) {
+        val prompt = message.trim()
+        if (busy || readingAttachment || prompt.isEmpty() && attachments.isEmpty()) return
+        if (attachments.isEmpty()) startRequest(prompt) else {
+            if (!isRuntime()) return
+            val note = StringBuilder("Send the following files to ").append(pref("pairedOrigin"))
+                .append(" and its ").append(runtimeProvider().optString("label")).append(" model?\n")
+            for (file in attachments) note.append('\n').append(file.name)
+            AlertDialog.Builder(this).setTitle("Send attached files?").setMessage(note)
+                .setNegativeButton("Cancel", null).setPositiveButton("Send") { _, _ -> startRequest(prompt) }.show()
+        }
+    }
+
+    private fun startRequest(prompt: String) {
+        if (busy || closed || readingAttachment) return
+        val runtime = isRuntime()
+        val anthropic = !runtime && selectedProvider == 1
+        val prefix = prefix()
+        val root = pref(if (runtime) "pairedOrigin" else prefix + "url")
+        val model = if (runtime) runtimeProvider().optString("id") else pref(prefix + "model")
+        val token = try { decrypt(pref(if (runtime) "pairedSecret" else prefix + "key")) }
+        catch (_: Exception) { status = "Unable to access saved credentials."; publish(false); return }
+        if (root.isEmpty() || model.isEmpty() || token.isEmpty()) {
+            if (runtime) pairRuntime() else configure()
+            return
+        }
+        val files = attachments.isNotEmpty()
+        val body = try {
+            if (files && !runtime) throw IOException()
+            val wire = messagesFor(history, prompt, attachments, runtime)
+            val turn = JSONObject().put("role", "user").put("content", prompt)
+            if (files) turn.put("fileNames", JSONArray(attachments.map { it.name })).put("omittedFiles", true)
+            history.put(turn)
+            saveChats()
+            wire
+        } catch (_: Exception) {
+            status = "Message or attachments exceed the selected model's supported limits."
+            publish(false)
+            return
+        }
+
+        val id = ++generation
+        val run = NativeChatTransport()
+        request = run
+        busy = true
+        phase = "waiting"
+        status = ""
+        partial = ""
+        clearAttachments()
+        publish(true)
+        val ui = Handler(Looper.getMainLooper())
+        val text = StringBuilder()
+        currentDeltas = text
+        val scheduled = AtomicBoolean()
+        val sink = NativeChatTransport.Sink { delta ->
+            synchronized(text) { text.append(delta) }
+            if (scheduled.compareAndSet(false, true)) ui.postDelayed({
+                scheduled.set(false)
+                if (!closed && id == generation) {
+                    partial = synchronized(text) { text.toString() }
+                    phase = "responding"
+                    publish(false)
+                }
+            }, 26)
+        }
+        Thread({
+            try {
+                val answer = if (runtime) run.runtime(root, token, model, body, files, sink)
+                    else run.personal(root, anthropic, token, model, body, BuildConfig.DEBUG, sink)
+                ui.post {
+                    if (!closed && id == generation) {
+                        finishRequest()
+                        partial = ""
+                        phase = "completed"
+                        status = ""
+                        try {
+                            history.put(JSONObject().put("role", "assistant").put("content", answer))
+                            saveChats()
+                        } catch (_: JSONException) { status = "Could not save the reply."; phase = "failed" }
+                        publish(false)
+                    }
+                }
+            } catch (failure: Exception) {
+                ui.post {
+                    if (!closed && id == generation) {
+                        finishRequest()
+                        partial = synchronized(text) { text.toString() }
+                        phase = "failed"
+                        val error = failure.message
+                        status = if (failure is IOException && error != null && PUBLIC_ERRORS.matches(error)) error
+                            else "Request failed. Check the HTTPS address, model and credentials."
+                        retainIncomplete()
+                        publish(false)
+                    }
+                }
+            }
+        }, "omh-native-chat").start()
+    }
+
+    private fun finishRequest() {
+        generation++
+        request = null
+        currentDeltas = null
+        busy = false
+    }
+
+    private fun retainIncomplete() {
+        if (partial.isNotEmpty()) try {
+            history.put(JSONObject().put("role", "assistant").put("content", partial).put("incomplete", true))
+            saveChats()
+        } catch (_: JSONException) { }
+        partial = ""
+    }
+
+    private fun cancelRequest() {
+        if (!busy) return
+        val run = request
+        val text = currentDeltas
+        if (text != null) partial = synchronized(text) { text.toString() }
+        finishRequest()
+        phase = "stopped"
+        status = "Reply stopped."
+        retainIncomplete()
+        publish(false)
+        if (run != null) Thread(run::cancel, "omh-cancel").start()
+    }
+
+    override fun onDestroy() {
+        closed = true
+        generation++
+        attachmentGeneration++
+        screen = null
+        val run = request
+        val verification = pairing
+        request = null
+        pairing = null
+        if (run != null || verification != null) Thread({ run?.cancel(); verification?.cancel() }, "omh-close").start()
+        super.onDestroy()
+    }
+
+    companion object {
+        private const val PICK_ATTACHMENT = 9841
+        private val PUBLIC_ERRORS = Regex(
+            "(Endpoint returned HTTP [1-5][0-9]{2}\\.|Access denied \\(HTTP [1-5][0-9]{2}\\)\\.|Reply ended before completion\\.|The provider interrupted the reply\\.|The provider did not complete a text response\\.)"
+        )
+
+        private fun messagesFor(history: JSONArray, prompt: String, files: List<ChatAttachment>, runtime: Boolean): JSONArray {
+            if (prompt.length > 8000 || prompt.isEmpty() && files.isEmpty()) throw IOException("Enter a prompt of at most 8,000 characters.")
+            val selected = ArrayList<JSONObject>()
+            var chars = prompt.length
+            for (i in history.length() - 1 downTo 0) {
+                if (selected.size >= 15) break
+                val message = history.optJSONObject(i) ?: continue
+                if (message.optBoolean("incomplete") || message.optBoolean("omittedFiles")) continue
+                val role = message.optString("role")
+                val text = message.optString("content")
+                if (role != "user" && role != "assistant" || text.trim().isEmpty()) continue
+                if (text.length > 8000 || chars + text.length > 18000) break
+                chars += text.length
+                selected.add(0, JSONObject().put("role", role).put("content", text))
+            }
+            val last = JSONObject().put("role", "user").put("content", prompt)
+            if (files.isNotEmpty()) last.put("attachments", JSONArray(files.map { it.wire() }))
+            while (true) {
+                while (selected.isNotEmpty() && selected.first().optString("role") != "user") selected.removeAt(0)
+                val wire = JSONArray(selected).put(last)
+                if (!runtime || files.isNotEmpty() || wire.toString().toByteArray(Charsets.UTF_8).size <= 21800) return wire
+                if (selected.isEmpty()) throw IOException("Request is too large.")
+                selected.removeAt(0)
+            }
+        }
+    }
+}

@@ -4,8 +4,9 @@ from pathlib import Path
 import sys
 import xml.etree.ElementTree as ET
 
-EXPECTED = 34
+EXPECTED = 35
 REQUIRED = {
+    "termuxOperatorCancelAndAbsentPackage",
     "customProviderFormUsesKeystoreAndRealTlsWithoutForwardingBearer",
     "startupStatusTerminalPaintsBeforeRestoredNativeWorkspace",
     "visiblePhoneTabletNavigationAndAllSettingsRoutes",

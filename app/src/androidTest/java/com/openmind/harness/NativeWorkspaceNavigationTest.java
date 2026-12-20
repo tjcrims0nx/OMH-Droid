@@ -149,7 +149,12 @@ public final class NativeWorkspaceNavigationTest {
                 settingsItem.click();
             }
             require(By.text("Pair native chat runtime"));
-            assertTrue(device.pressBack());
+            // UiAutomator may not acknowledge a transient native dialog dismissal
+            // via an accessibility event. Assert the actual visible outcome.
+            device.pressBack();
+            assertTrue("System Back closes the navigation Settings dialog",
+                    device.wait(Until.gone(By.text("Pair native chat runtime")), WAIT_MS));
+            require(By.text("What can I help you build?"));
 
             tap(scenario, NativeChatScreen.TAG_PROVIDER);
             require(By.text("Model provider"));
@@ -165,7 +170,9 @@ public final class NativeWorkspaceNavigationTest {
             openSettings(scenario);
             click("MCP evidence");
             require(By.text("Read-only tools. Every request needs your approval."));
-            assertTrue(device.pressBack());
+            click("Back to chat");
+            assertTrue("MCP's visible Back to chat button closes the evidence activity",
+                    device.wait(Until.gone(By.text("Read-only tools. Every request needs your approval.")), WAIT_MS));
             require(By.desc("Provider: Anthropic"));
 
             openSettings(scenario);

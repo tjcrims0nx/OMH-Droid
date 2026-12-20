@@ -13,7 +13,7 @@ jobs:
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.9'
+          gradle-version: '8.11.1'
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -23,24 +23,20 @@ jobs:
           ref: 0f6648944df1a5fb267ed5e16f4042b4bf66d1d9
           persist-credentials: false
           path: harness-wire
+      - name: Install Android SDK packages
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-35' 'build-tools;35.0.0'
       - name: Verify native chat through the pinned HTTPS companion (offline upstreams)
         shell: bash
         run: |
           curl -fsSL --retry 3 https://raw.githubusercontent.com/tjcrims0nx/omh-iOS/5cbcf8dea95ec9e94dc8bfcceec21c5c91f3132f/clean-ios/companion/https.mjs -o "$RUNNER_TEMP/wire-companion.mjs"
           curl -fsSL --retry 3 https://repo.maven.apache.org/maven2/org/json/json/20240303/json-20240303.jar -o "$RUNNER_TEMP/wire-json.jar"
           printf '%s  %s\n' '1acf824a0e7792fe997934e2891f04c88866a57fce345cd3dd9bb785d959b43c' "$RUNNER_TEMP/wire-companion.mjs" '3cf6cd6892e32e2b4c1c39e0f52f5248a2f5b37646fdfbb79a66b46b618414ed' "$RUNNER_TEMP/wire-json.jar" | sha256sum -c
-          HARNESS_DIR="$PWD/harness-wire" COMPANION_FILE="$RUNNER_TEMP/wire-companion.mjs" ANDROID_JSON_JAR="$RUNNER_TEMP/wire-json.jar" tests/native-chat/check.sh
-      - name: Install Android SDK packages
-        run: |
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-35' 'build-tools;35.0.0'
+          HARNESS_DIR="$PWD/harness-wire" COMPANION_FILE="$RUNNER_TEMP/wire-companion.mjs" ANDROID_JSON_JAR="$RUNNER_TEMP/wire-json.jar" gradle :app:verifyNativeChatWire
       - run: gradle :app:assembleDebug
       - run: gradle :app:lintDebug
       - name: Verify the canonical native OpenUI parser
-        if: github.ref_name == 'test/android-native-chat'
-        run: |
-          out="$(mktemp -d)"
-          javac -d "$out" app/src/main/java/com/openmind/harness/NativeOpenUI.java tests/NativeOpenUISelfTest.java
-          java -cp "$out" com.openmind.harness.NativeOpenUISelfTest
+        run: gradle :app:verifyNativeOpenUiHost
       - name: Hash the APK
         if: always()
         run: |
@@ -69,7 +65,7 @@ jobs:
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.9'
+          gradle-version: '8.11.1'
       - uses: actions/checkout@v4
         with:
           repository: tjcrims0nx/openmind-harness
@@ -140,8 +136,8 @@ jobs:
             kill $(cat mock-server.pid) 2>/dev/null || pkill -f mock-provider-server.py || true
             if grep -q "FATAL EXCEPTION" logcat.txt; then echo "CRASH DETECTED in logcat"; exit 1; fi
             if [ -f test-failed.flag ]; then echo "Tests failed"; exit 1; fi
+            bash tests/termux-installed/run.sh
       - name: Verify exact phone test counts and no skips
-        if: github.ref_name == 'test/android-native-chat'
         run: python3 tests/assert-native-android-results.py
       - name: Upload phone test artifacts
         if: always()
@@ -150,6 +146,7 @@ jobs:
           name: android-phone-smoke-test
           path: |
             app/build/outputs/androidTest-results/
+            tests/termux-installed/evidence/
             app/build/reports/androidTests/
             emulator-screenshots/
             uploads/
@@ -169,7 +166,7 @@ jobs:
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.9'
+          gradle-version: '8.11.1'
       - uses: actions/checkout@v4
         with:
           repository: tjcrims0nx/openmind-harness
@@ -240,8 +237,8 @@ jobs:
             kill $(cat mock-server.pid) 2>/dev/null || pkill -f mock-provider-server.py || true
             if grep -q "FATAL EXCEPTION" logcat.txt; then echo "CRASH DETECTED in logcat"; exit 1; fi
             if [ -f test-failed.flag ]; then echo "Tests failed"; exit 1; fi
+            bash tests/termux-installed/run.sh
       - name: Verify exact tablet test counts and no skips
-        if: github.ref_name == 'test/android-native-chat'
         run: python3 tests/assert-native-android-results.py
       - name: Upload tablet test artifacts
         if: always()
@@ -250,6 +247,7 @@ jobs:
           name: android-tablet-smoke-test
           path: |
             app/build/outputs/androidTest-results/
+            tests/termux-installed/evidence/
             app/build/reports/androidTests/
             emulator-screenshots/
             uploads/
