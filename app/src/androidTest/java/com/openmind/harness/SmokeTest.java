@@ -65,6 +65,8 @@ public class SmokeTest {
     private static final String MOCK_KEY = "omh-test-mock-key";
 
     private UiDevice device;
+    private ActivityScenario<MainActivity> movingScenario;
+    private MainActivity movingActivity;
 
     @Before
     public void setUp() {
@@ -125,6 +127,34 @@ public class SmokeTest {
     /** Run a block on the main thread against the live activity and return a value. */
     private <T> T onActivity(ActivityScenario<MainActivity> scenario,
                              java.util.function.Function<MainActivity, T> block) {
+        if (scenario == movingScenario) {
+            // ActivityScenario.onActivity waits for global main-queue idle before
+            // dispatching. A slow, continuously animating tablet may never idle
+            // and runs out the server-side text gate. Enqueue just this probe.
+            MainActivity activity = movingActivity;
+            java.util.concurrent.FutureTask<T> read = new java.util.concurrent.FutureTask<>(() -> {
+                if (activity.isDestroyed() || activity.isFinishing())
+                    throw new AssertionError("The animated activity ended before observation");
+                return block.apply(activity);
+            });
+            android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
+            org.junit.Assert.assertTrue("animated workspace main looper accepts the probe", main.post(read));
+            try {
+                return read.get(5, TimeUnit.SECONDS);
+            } catch (java.util.concurrent.TimeoutException deadline) {
+                read.cancel(false);
+                throw new AssertionError("Animated workspace main looper did not run a probe within 5 seconds", deadline);
+            } catch (java.util.concurrent.ExecutionException failure) {
+                Throwable cause = failure.getCause();
+                if (cause instanceof Error) throw (Error) cause;
+                if (cause instanceof RuntimeException) throw (RuntimeException) cause;
+                throw new AssertionError("Animated workspace probe failed", cause);
+            } catch (InterruptedException stopped) {
+                read.cancel(false);
+                Thread.currentThread().interrupt();
+                throw new AssertionError("Animated workspace probe interrupted", stopped);
+            }
+        }
         AtomicReference<T> out = new AtomicReference<>();
         scenario.onActivity(a -> out.set(block.apply(a)));
         return out.get();
@@ -680,7 +710,7 @@ public class SmokeTest {
                 SystemClock.sleep(40);
             } while (SystemClock.uptimeMillis() < deadline);
         } finally {
-            scenario.onActivity(a -> mark.remove());
+            onActivity(scenario, a -> { mark.remove(); return null; });
         }
         throw new AssertionError("No displayed " + (animated ? "animated" : "reduced-motion") + " chrome frame: "
                 + orb + " (matching Canvas draw=" + drew + ", received screenshot=" + framebufferReturned + ")");
@@ -724,6 +754,9 @@ public class SmokeTest {
             configureProvider(scenario, MOCK_URL, "mock-openai-model", MOCK_KEY);
             float originalMotion = onActivity(scenario, a -> android.provider.Settings.Global.getFloat(
                     a.getContentResolver(), android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f));
+            // Capture the exact Activity once, before enabling continuous animation.
+            movingActivity = onActivity(scenario, a -> a);
+            movingScenario = scenario;
             try {
                 setAndroidMotionScale(scenario, 1f);
                 typeNative(scenario, "Native streaming card");
@@ -790,7 +823,10 @@ public class SmokeTest {
                     nativeGate("card", "start"); nativeGate("card", "preview"); nativeGate("card", "end");
                     nativeGate("unsafe", "start"); nativeGate("unsafe", "preview");
                     nativeGate("unsafe", "end"); nativeGate("unsafe", "finish");
-                } finally { setAndroidMotionScale(scenario, originalMotion); }
+                } finally {
+                    try { setAndroidMotionScale(scenario, originalMotion); }
+                    finally { movingScenario = null; movingActivity = null; }
+                }
             }
         }
     }
