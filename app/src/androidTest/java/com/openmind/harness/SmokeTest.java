@@ -4,9 +4,11 @@ import android.content.Context;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.view.Surface;
-import android.webkit.WebView;
 import android.os.SystemClock;
 import android.widget.TextView;
+import android.widget.EditText;
+import android.view.View;
+import android.view.ViewGroup;
 
 import androidx.test.core.app.ActivityScenario;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
@@ -18,6 +20,7 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 
 import java.io.File;
+import java.io.IOException;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.concurrent.CountDownLatch;
@@ -127,33 +130,102 @@ public class SmokeTest {
         return out.get();
     }
 
-    /** Poll the real launch WebView rather than the detached fallback controls. */
-    private void untilHome(ActivityScenario<MainActivity> scenario, String expression) {
+    private void untilNative(ActivityScenario<MainActivity> scenario,
+                             java.util.function.Predicate<MainActivity> check, String expectation) {
         long end = SystemClock.uptimeMillis() + 25000;
         do {
-            java.util.concurrent.ArrayBlockingQueue<String> result = new java.util.concurrent.ArrayBlockingQueue<>(1);
-            scenario.onActivity(a -> {
-                OpenUiHome home = a.openUi;
-                if (home == null) result.offer("fallback");
-                else home.evaluateJavascript(expression, answer -> result.offer(answer == null ? "null" : answer));
-            });
-            try {
-                String answer = result.poll(3, java.util.concurrent.TimeUnit.SECONDS);
-                if ("true".equals(answer)) return;
-                if ("fallback".equals(answer)) throw new AssertionError("OpenUI used the native fallback");
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                throw new AssertionError(e);
-            }
+            if (onActivity(scenario, check::test)) return;
             SystemClock.sleep(100);
         } while (SystemClock.uptimeMillis() < end);
-        throw new AssertionError("OpenUI did not reach: " + expression);
+        throw new AssertionError("Android native UI did not reach: " + expectation);
+    }
+
+    private static View screen(MainActivity activity) {
+        return activity.getWindow().getDecorView().findViewWithTag(NativeChatScreen.TAG_SCREEN);
+    }
+
+    private static View tag(MainActivity activity, String tag) {
+        View root = screen(activity);
+        return root == null ? null : root.findViewWithTag(tag);
+    }
+
+    private static TextView withText(View parent, String expected) {
+        if (parent instanceof TextView && expected.contentEquals(((TextView) parent).getText())) return (TextView) parent;
+        if (parent instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) parent;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                TextView found = withText(group.getChildAt(i), expected);
+                if (found != null) return found;
+            }
+        }
+        return null;
+    }
+
+    private static int countTag(View view, String tag) {
+        if (view == null) return 0;
+        int count = tag.equals(view.getTag()) ? 1 : 0;
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) count += countTag(group.getChildAt(i), tag);
+        }
+        return count;
+    }
+
+    private static boolean containsButton(View view) {
+        if (view instanceof android.widget.Button) return true;
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) if (containsButton(group.getChildAt(i))) return true;
+        }
+        return false;
+    }
+
+    private static boolean visible(View view) {
+        android.graphics.Rect frame = new android.graphics.Rect();
+        return view != null && view.isShown() && view.getGlobalVisibleRect(frame)
+                && frame.width() > 0 && frame.height() > 0;
+    }
+
+    private static boolean containsWebView(View node) {
+        if (node instanceof android.webkit.WebView) return true;
+        if (node instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) node;
+            for (int i = 0; i < group.getChildCount(); i++) if (containsWebView(group.getChildAt(i))) return true;
+        }
+        return false;
     }
 
     private void assertDashboard(ActivityScenario<MainActivity> scenario) {
-        untilHome(scenario, "location.href.endsWith('/index.html') && !!document.querySelector('#composer') "
-                + "&& document.querySelectorAll('#provider option').length === 2 "
-                + "&& getComputedStyle(document.querySelector('aside')).display === (innerWidth >= 700 ? 'block' : 'none')");
+        untilNative(scenario, a -> screen(a) != null && !containsWebView(screen(a))
+                && visible(tag(a, NativeChatScreen.TAG_COMPOSER)) && visible(tag(a, NativeChatScreen.TAG_PROVIDER))
+                && visible(tag(a, NativeChatScreen.TAG_SETTINGS)) && visible(tag(a, NativeChatScreen.TAG_COMPOSER_ORB))
+                && tag(a, NativeChatScreen.TAG_STARTUP).getVisibility() == View.GONE, "native Android chat ready");
+    }
+
+    private void typeNative(ActivityScenario<MainActivity> scenario, String words) {
+        onActivity(scenario, a -> {
+            ((EditText) tag(a, NativeChatScreen.TAG_COMPOSER)).setText(words);
+            return null;
+        });
+    }
+
+    private void tapNative(ActivityScenario<MainActivity> scenario, String id) {
+        onActivity(scenario, a -> {
+            View view = tag(a, id);
+            org.junit.Assert.assertTrue("Control is visible and enabled: " + id, visible(view) && view.isEnabled());
+            org.junit.Assert.assertTrue("Control has a native action: " + id, view.performClick());
+            return null;
+        });
+    }
+
+    private void awaitFrame(ActivityScenario<MainActivity> scenario) throws InterruptedException {
+        CountDownLatch drawn = new CountDownLatch(1);
+        scenario.onActivity(a -> {
+            View ready = screen(a);
+            org.junit.Assert.assertNotNull(ready);
+            ready.postOnAnimation(() -> ready.postOnAnimation(drawn::countDown));
+        });
+        org.junit.Assert.assertTrue("Android native frame not presented", drawn.await(10, TimeUnit.SECONDS));
     }
 
     /**
@@ -233,21 +305,13 @@ public class SmokeTest {
     public void dashboardComposerAndKeyboard() {
         try (ActivityScenario<MainActivity> scenario =
                      ActivityScenario.launch(MainActivity.class)) {
-            // Cold startup + native dashboard.
             assertDashboard(scenario);
-            untilHome(scenario, "document.querySelector('#startup').hidden "
-                    + "&& getComputedStyle(document.querySelector('.stage')).backgroundColor === 'rgb(16, 13, 23)' "
-                    + "&& !!document.querySelector('.composer .orb-black[aria-hidden=true]') "
-                    + "&& document.querySelector('.hero .brand').naturalWidth > 0");
-            untilHome(scenario, "(() => { const b = [...document.querySelectorAll('.suggestions button')]"
-                    + ".find(el => el.textContent.includes('Plan a project')); if (!b) return false; b.click(); return true })()");
-            untilHome(scenario, "document.querySelector('#composer').value === 'Plan a project'");
-            // Exercise the actual React composer, not a detached native widget.
-            untilHome(scenario, "(() => { const t = document.querySelector('#composer'); "
-                    + "Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(t,'Hello smoke test'); "
-                    + "t.dispatchEvent(new Event('input', {bubbles:true})); return true })()");
-            untilHome(scenario, "document.querySelector('#composer').value === 'Hello smoke test' "
-                    + "&& !document.querySelector('button[aria-label=Send]').disabled");
+            tapNative(scenario, NativeChatScreen.TAG_SUGGESTION);
+            untilNative(scenario, a -> "Plan a project".contentEquals(((EditText) tag(a, NativeChatScreen.TAG_COMPOSER)).getText())
+                    && tag(a, NativeChatScreen.TAG_COMPOSER).hasFocus(), "native suggestion fills and focuses composer");
+            typeNative(scenario, "Hello smoke test");
+            untilNative(scenario, a -> "Hello smoke test".contentEquals(((EditText) tag(a, NativeChatScreen.TAG_COMPOSER)).getText())
+                    && tag(a, NativeChatScreen.TAG_SEND).isEnabled(), "native composer can send");
             screenshot("01-dashboard-composer");
         }
     }
@@ -268,25 +332,21 @@ public class SmokeTest {
     }
 
     @Test
-    public void openUiLaunchSendsThroughBridgeAndKeepsChatsSeparate() {
+    public void nativeLaunchSendsThroughProviderAndKeepsChatsSeparate() throws Exception {
         try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
             assertDashboard(scenario);
             configureProvider(scenario, MOCK_URL, "mock-openai-model", MOCK_KEY);
-            untilHome(scenario, "(() => { const t = document.querySelector('#composer'); "
-                    + "Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(t,'Hello OpenUI'); "
-                    + "t.dispatchEvent(new Event('input', {bubbles:true})); return true })()");
-            untilHome(scenario, "(() => { const b = document.querySelector('button[aria-label=Send]'); "
-                    + "if (b.disabled) return false; b.click(); return true })()");
-            untilHome(scenario, "document.querySelector('.assistant .bubble')?.textContent.includes('mock openai reply') "
-                    + "&& document.querySelector('#composer').value === ''");
-            untilHome(scenario, "document.querySelectorAll('article.assistant .orb-purple[data-drifting=true]').length === 1 "
-                    + "&& !document.querySelector('.assistant-waiting') && !!document.querySelector('.composer .orb-black')");
+            typeNative(scenario, "Hello OpenUI");
+            tapNative(scenario, NativeChatScreen.TAG_SEND);
+            untilNative(scenario, a -> withText(screen(a), "mock openai reply") != null
+                    && ((EditText) tag(a, NativeChatScreen.TAG_COMPOSER)).length() == 0
+                    && visible(tag(a, NativeChatScreen.TAG_REPLY))
+                    && tag(a, NativeChatScreen.TAG_THINKING) == null, "provider response and native purple reply orb");
+            awaitFrame(scenario);
             screenshot("08-openui-native-launch-reply");
-            untilHome(scenario, "(() => { const menu = document.querySelector('.menu-trigger'); "
-                    + "if (innerWidth < 700 && menu.getAttribute('aria-expanded') !== 'true') menu.click(); "
-                    + "const b = Array.from(document.querySelectorAll('.new-chat')).find(x => x.offsetWidth > 0); "
-                    + "if (!b || b.disabled) return false; b.click(); return true })()");
-            untilHome(scenario, "!!document.querySelector('.hero') && !document.querySelector('.bubble')");
+            tapNative(scenario, NativeChatScreen.TAG_NEW_CHAT);
+            untilNative(scenario, a -> withText(screen(a), "What can I help you build?") != null
+                    && withText(screen(a), "mock openai reply") == null, "new native chat is separate");
         }
     }
 
@@ -360,46 +420,27 @@ public class SmokeTest {
             SystemClock.sleep(100);
         }
         assertDashboard(scenario);
-        untilHome(scenario, "(() => { "
-                + "const viewport = window.visualViewport; "
-                + "const visible = (selector) => { "
-                + "const el = document.querySelector(selector); if (!el) return false; "
-                + "const r = el.getBoundingClientRect(); "
-                + "return r.width > 0 && r.height > 0 && r.left >= -1 && r.top >= -1 "
-                + "&& r.right <= viewport.width + 1 && r.bottom <= viewport.height + 1; }; "
-                + "return matchMedia('(orientation: " + (landscape ? "landscape" : "portrait") + ")').matches "
-                + "&& document.querySelector('#composer').value === 'Rotation draft' "
-                + "&& visible('header') && visible('#provider') && visible('.settings') "
-                + "&& visible('.composer') && visible('#composer') && visible('button.send') "
-                + "&& (innerWidth >= 700 ? visible('aside') && !visible('.menu-trigger') "
-                + ": !visible('aside') && visible('.menu-trigger')); })()");
+        untilNative(scenario, a -> {
+            View ui = screen(a);
+            int threshold = Math.round(700 * a.getResources().getDisplayMetrics().density);
+            return "Rotation draft".contentEquals(((EditText) tag(a, NativeChatScreen.TAG_COMPOSER)).getText())
+                    && visible(tag(a, NativeChatScreen.TAG_SETTINGS)) && visible(tag(a, NativeChatScreen.TAG_PROVIDER))
+                    && visible(tag(a, NativeChatScreen.TAG_SEND)) && visible(tag(a, NativeChatScreen.TAG_COMPOSER))
+                    && visible(tag(a, NativeChatScreen.TAG_MENU))
+                    && visible(tag(a, NativeChatScreen.TAG_SIDEBAR)) == (ui.getWidth() >= threshold);
+        }, "native viewport and draft survive rotation");
     }
 
     private Bitmap settledRotationFrame(ActivityScenario<MainActivity> scenario, boolean landscape)
             throws Exception {
         long deadline = SystemClock.uptimeMillis() + 20000;
         do {
-            java.util.concurrent.ArrayBlockingQueue<android.graphics.Point> point =
-                    new java.util.concurrent.ArrayBlockingQueue<>(1);
-            scenario.onActivity(a -> {
-                WebView web = a.openUi;
-                int[] location = new int[2];
-                web.getLocationOnScreen(location);
-                int width = web.getWidth();
-                web.evaluateJavascript("(() => { const b = document.querySelector('button.send'); "
-                        + "if (!b || b.disabled) return null; const r = b.getBoundingClientRect(); "
-                        + "return [(r.left + r.width * .24) / innerWidth, "
-                        + "(r.top + r.height * .28) / innerWidth]; })()", value -> {
-                    try {
-                        org.json.JSONArray position = new org.json.JSONArray(value);
-                        point.offer(new android.graphics.Point(location[0] + (int) (width * position.getDouble(0)),
-                                location[1] + (int) (width * position.getDouble(1))));
-                    } catch (org.json.JSONException ignored) {
-                        point.offer(new android.graphics.Point(-1, -1));
-                    }
-                });
+            android.graphics.Point p = onActivity(scenario, a -> {
+                View v = tag(a, NativeChatScreen.TAG_SEND);
+                if (v == null || !v.isEnabled()) return null;
+                int[] xy = new int[2]; v.getLocationOnScreen(xy);
+                return new android.graphics.Point(xy[0] + v.getWidth() / 5, xy[1] + v.getHeight() / 4);
             });
-            android.graphics.Point p = point.poll(3, TimeUnit.SECONDS);
             Bitmap frame = InstrumentationRegistry.getInstrumentation().getUiAutomation().takeScreenshot();
             if (frame != null) {
                 if (p != null && p.x >= 0 && p.y >= 0
@@ -423,13 +464,7 @@ public class SmokeTest {
 
     private void captureRotation(ActivityScenario<MainActivity> scenario, boolean landscape, String stage)
             throws Exception {
-        CountDownLatch drawn = new CountDownLatch(1);
-        scenario.onActivity(a -> a.openUi.postVisualStateCallback(0, new WebView.VisualStateCallback() {
-            @Override public void onComplete(long requestId) {
-                a.openUi.postOnAnimation(() -> a.openUi.postOnAnimation(drawn::countDown));
-            }
-        }));
-        org.junit.Assert.assertTrue("WebView did not draw after rotation", drawn.await(10, TimeUnit.SECONDS));
+        awaitFrame(scenario);
         assertRotationLayout(scenario, landscape);
         String name = "rotation-" + stage + "-" + (landscape ? "landscape" : "portrait") + ".png";
         Bitmap frame = settledRotationFrame(scenario, landscape);
@@ -460,61 +495,32 @@ public class SmokeTest {
 
 
     @Test
-    public void openUiRendererFailureRetryPreservesChatsAndCredentials() {
+    public void nativeRecoveryPreservesChatsAndCredentials() {
         try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
             assertDashboard(scenario);
             configureProvider(scenario, MOCK_URL, "mock-openai-model", MOCK_KEY);
-            sendMessage(scenario, "Before renderer failure");
-            waitForHistory(scenario, "mock openai reply", 30000);
-            untilHome(scenario, "document.querySelector('.assistant .bubble')?.textContent.includes('mock openai reply')");
-            String history = pref(scenario, "history");
-            String threads = pref(scenario, "nativeChatThreads");
+            typeNative(scenario, "Before native recovery");
+            tapNative(scenario, NativeChatScreen.TAG_SEND);
+            untilNative(scenario, a -> withText(screen(a), "mock openai reply") != null, "before recovery");
+            String history = pref(scenario, "history"), threads = pref(scenario, "nativeChatThreads");
             String encryptedKey = pref(scenario, "openaikey");
+            org.junit.Assert.assertNotNull(history);
             org.junit.Assert.assertNotNull(threads);
             org.junit.Assert.assertNotNull(encryptedKey);
             org.junit.Assert.assertNotEquals(MOCK_KEY, encryptedKey);
-            // Exercise the actual WebView renderer-loss callback, not a direct
-            // invocation of the recovery screen. Both CI emulators run API 34.
+            // The workspace is native and has no separate renderer process to terminate.
+            // Exercise its fail-closed recovery handler and tap the real Retry control.
+            onActivity(scenario, a -> { a.showOpenUiFailure(); return null; });
+            untilNative(scenario, a -> screen(a) == null
+                    && withText(a.findViewById(android.R.id.content), "Retry OpenUI") != null,
+                    "failure view shows Retry without a second chat");
             onActivity(scenario, a -> {
-                org.junit.Assert.assertTrue("Renderer termination requires API 29+", android.os.Build.VERSION.SDK_INT >= 29);
-                android.webkit.WebViewRenderProcess renderer = a.openUi.getWebViewRenderProcess();
-                org.junit.Assert.assertNotNull("No separate WebView renderer", renderer);
-                org.junit.Assert.assertTrue("Renderer termination failed", renderer.terminate());
+                org.junit.Assert.assertTrue(withText(a.findViewById(android.R.id.content), "Retry OpenUI").performClick());
                 return null;
             });
-            long deadline = SystemClock.uptimeMillis() + 20000;
-            while (!onActivity(scenario, a -> a.openUi == null)) {
-                if (SystemClock.uptimeMillis() > deadline) throw new AssertionError("Renderer failure callback never arrived");
-                SystemClock.sleep(100);
-            }
-            android.graphics.Point retry = onActivity(scenario, a -> {
-                android.view.ViewGroup content = a.findViewById(android.R.id.content);
-                org.junit.Assert.assertEquals(1, content.getChildCount());
-                org.junit.Assert.assertTrue(content.getChildAt(0) instanceof android.widget.LinearLayout);
-                android.widget.LinearLayout screen = (android.widget.LinearLayout) content.getChildAt(0);
-                org.junit.Assert.assertEquals("Recovery must not expose chat fields", 2, screen.getChildCount());
-                org.junit.Assert.assertEquals(2, screen.getChildCount());
-                org.junit.Assert.assertEquals("OpenUI unavailable. Your saved chats are unchanged.",
-                        ((TextView) screen.getChildAt(0)).getText().toString());
-                android.widget.Button button = (android.widget.Button) screen.getChildAt(1);
-                org.junit.Assert.assertEquals("Retry OpenUI", button.getText().toString());
-                org.junit.Assert.assertTrue(button.isShown() && button.isEnabled());
-                android.graphics.Rect bounds = new android.graphics.Rect();
-                org.junit.Assert.assertTrue(button.getGlobalVisibleRect(bounds));
-                return new android.graphics.Point(bounds.centerX(), bounds.centerY());
-            });
-            org.junit.Assert.assertEquals(history, pref(scenario, "history"));
-            org.junit.Assert.assertEquals(threads, pref(scenario, "nativeChatThreads"));
-            org.junit.Assert.assertEquals(encryptedKey, pref(scenario, "openaikey"));
-            org.junit.Assert.assertTrue("Retry tap failed", device.click(retry.x, retry.y));
-            deadline = SystemClock.uptimeMillis() + 20000;
-            while (!onActivity(scenario, a -> a.openUi != null)) {
-                if (SystemClock.uptimeMillis() > deadline) throw new AssertionError("Retry did not create OpenUI");
-                SystemClock.sleep(100);
-            }
             assertDashboard(scenario);
-            untilHome(scenario, "Array.from(document.querySelectorAll('.bubble')).some(e => e.textContent === 'Before renderer failure') "
-                    + "&& document.querySelector('.assistant .bubble')?.textContent.includes('mock openai reply')");
+            untilNative(scenario, a -> withText(screen(a), "Before native recovery") != null
+                    && withText(screen(a), "mock openai reply") != null, "saved conversation remains visible");
             org.junit.Assert.assertEquals(history, pref(scenario, "history"));
             org.junit.Assert.assertEquals(threads, pref(scenario, "nativeChatThreads"));
             org.junit.Assert.assertEquals(encryptedKey, pref(scenario, "openaikey"));
@@ -525,14 +531,213 @@ public class SmokeTest {
                 catch (Exception failure) { throw new AssertionError("Credential unusable after retry", failure); }
                 return null;
             });
-            untilHome(scenario, "(() => { const t = document.querySelector('#composer'); "
-                    + "Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(t,'After renderer recovery'); "
-                    + "t.dispatchEvent(new Event('input', {bubbles:true})); return true })()");
-            untilHome(scenario, "(() => { const b = document.querySelector('button[aria-label=Send]'); "
-                    + "if (b.disabled) return false; b.click(); return true })()");
-            untilHome(scenario, "Array.from(document.querySelectorAll('.user .bubble')).some(e => e.textContent === 'After renderer recovery') "
-                    + "&& document.querySelectorAll('.assistant .bubble').length === 2 "
-                    + "&& Array.from(document.querySelectorAll('.assistant .bubble')).every(e => e.textContent.includes('mock openai reply'))");
+            typeNative(scenario, "After native recovery");
+            tapNative(scenario, NativeChatScreen.TAG_SEND);
+            untilNative(scenario, a -> !a.busy && withText(screen(a), "After native recovery") != null &&
+                    a.history.toString().split("mock openai reply", -1).length == 3, "provider replies using unchanged credentials");
+        }
+    }
+
+    private void nativeGate(String response, String step) throws IOException {
+        HttpURLConnection connection = (HttpURLConnection) new URL(MOCK_URL + "/native-stream/" + response + "/" + step).openConnection();
+        try {
+            connection.setRequestMethod("POST");
+            connection.setConnectTimeout(5000);
+            connection.setReadTimeout(5000);
+            org.junit.Assert.assertEquals("Could not release local SSE fixture phase", 200, connection.getResponseCode());
+        } finally { connection.disconnect(); }
+    }
+
+    private void setAndroidMotionScale(ActivityScenario<MainActivity> scenario, float scale) throws Exception {
+        android.app.UiAutomation automation = InstrumentationRegistry.getInstrumentation().getUiAutomation();
+        try (java.io.InputStream command = new android.os.ParcelFileDescriptor.AutoCloseInputStream(
+                automation.executeShellCommand("settings put global animator_duration_scale " + scale))) {
+            while (command.read() != -1) { /* Wait for the command to finish. */ }
+        }
+        untilNative(scenario, a -> android.animation.ValueAnimator.areAnimatorsEnabled() == (scale > 0),
+                scale > 0 ? "system motion enabled" : "system reduced motion enabled");
+    }
+
+    private void nativeFrameEvidence(Bitmap bitmap, String name) throws IOException {
+        HttpURLConnection upload = (HttpURLConnection) new URL(MOCK_URL + "/upload?file=" + name + ".png").openConnection();
+        try {
+            upload.setConnectTimeout(6000); upload.setReadTimeout(6000);
+            upload.setRequestMethod("POST"); upload.setDoOutput(true);
+            upload.setRequestProperty("Content-Type", "image/png");
+            java.io.ByteArrayOutputStream data = new java.io.ByteArrayOutputStream();
+            org.junit.Assert.assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, data));
+            upload.setFixedLengthStreamingMode(data.size());
+            try (java.io.OutputStream out = upload.getOutputStream()) { data.writeTo(out); }
+            org.junit.Assert.assertEquals("required emulator screenshot " + name, 200, upload.getResponseCode());
+        } finally { upload.disconnect(); }
+    }
+
+    private int[] chromePixels(ActivityScenario<MainActivity> scenario, String orb, String evidence) throws Exception {
+        android.graphics.Rect bounds = onActivity(scenario, a -> {
+            View v = tag(a, orb);
+            org.junit.Assert.assertTrue("orb visible: " + orb, visible(v));
+            int[] origin = new int[2]; v.getLocationOnScreen(origin);
+            // Sample only the inner fill, below the antialiased stroke and outside surrounding text.
+            int side = Math.min(v.getWidth(), v.getHeight()) / 2;
+            int x = origin[0] + (v.getWidth() - side) / 2;
+            int y = origin[1] + (v.getHeight() - side) / 2;
+            return new android.graphics.Rect(x, y, x + side, y + side);
+        });
+        Bitmap frame = InstrumentationRegistry.getInstrumentation().getUiAutomation().takeScreenshot();
+        org.junit.Assert.assertNotNull("real Android framebuffer", frame);
+        try {
+            org.junit.Assert.assertTrue("orb crop inside the framebuffer", bounds.left >= 0 && bounds.top >= 0
+                    && bounds.right <= frame.getWidth() && bounds.bottom <= frame.getHeight() && bounds.width() >= 8);
+            int[] colors = new int[bounds.width() * bounds.height()];
+            frame.getPixels(colors, 0, bounds.width(), bounds.left, bounds.top, bounds.width(), bounds.height());
+            if (evidence != null) nativeFrameEvidence(frame, evidence);
+            return colors;
+        } finally { frame.recycle(); }
+    }
+
+    private void assertOrbMotion(ActivityScenario<MainActivity> scenario, String orb, boolean animated, String prefix)
+            throws Exception {
+        onActivity(scenario, a -> { tag(a, orb).invalidate(); return null; });
+        awaitFrame(scenario);
+        int[] initial = chromePixels(scenario, orb, prefix + "-first");
+        for (int i = 0; i < 4; i++) {
+            SystemClock.sleep(130);
+            int[] next = chromePixels(scenario, orb, null);
+            org.junit.Assert.assertEquals(initial.length, next.length);
+            int changed = 0;
+            for (int p = 0; p < initial.length; p++) {
+                if (Math.abs(android.graphics.Color.red(initial[p]) - android.graphics.Color.red(next[p])) > 9
+                        || Math.abs(android.graphics.Color.green(initial[p]) - android.graphics.Color.green(next[p])) > 9
+                        || Math.abs(android.graphics.Color.blue(initial[p]) - android.graphics.Color.blue(next[p])) > 9) changed++;
+            }
+            if (animated && changed >= Math.max(5, initial.length / 12)) {
+                chromePixels(scenario, orb, prefix + "-changed");
+                return;
+            }
+            if (!animated) org.junit.Assert.assertArrayEquals("reduced-motion chrome must remain static", initial, next);
+        }
+        if (animated) org.junit.Assert.fail("Chrome did not move in actual emulator pixels: " + orb);
+        chromePixels(scenario, orb, prefix + "-still");
+    }
+
+    @Test
+    public void nativeOpenUIShowsThinkingThenPartialThenInlineCard() throws Exception {
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            assertDashboard(scenario);
+            configureProvider(scenario, MOCK_URL, "mock-openai-model", MOCK_KEY);
+            float originalMotion = onActivity(scenario, a -> android.provider.Settings.Global.getFloat(
+                    a.getContentResolver(), android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f));
+            try {
+                setAndroidMotionScale(scenario, 1f);
+                typeNative(scenario, "Native streaming card");
+                tapNative(scenario, NativeChatScreen.TAG_SEND);
+                untilNative(scenario, a -> a.busy && visible(tag(a, NativeChatScreen.TAG_THINKING))
+                        && withText(screen(a), "Thinking…") != null, "thinking before provider first bytes");
+                assertOrbMotion(scenario, NativeChatScreen.TAG_THINKING, true, "native-thinking-motion");
+                assertOrbMotion(scenario, NativeChatScreen.TAG_COMPOSER_ORB, true, "native-silver-composer-motion");
+                nativeGate("card", "start");
+                untilNative(scenario, a -> a.busy && visible(tag(a, NativeChatScreen.TAG_REPLY))
+                        && withText(screen(a), "root = Stack([card])\ncard = Card([") != null
+                        && tag(a, NativeChatScreen.TAG_OPENUI) == null, "real partial SSE text before completion");
+                assertOrbMotion(scenario, NativeChatScreen.TAG_REPLY, true, "native-partial-motion");
+                nativeGate("card", "preview");
+                untilNative(scenario, a -> {
+                    View pending = tag(a, NativeChatScreen.TAG_PENDING);
+                    return a.busy && pending != null
+                            && visible(pending.findViewWithTag(NativeChatScreen.TAG_OPENUI))
+                            && visible(pending.findViewWithTag(NativeChatScreen.TAG_REPLY))
+                            && withText(pending, "Native completion") != null
+                            && withText(pending, "Task") != null && withText(pending, "Build") != null
+                            && withText(pending, "State") != null && withText(pending, "Passed") != null
+                            && !containsButton(pending) && !a.history.toString().contains("Native completion");
+                }, "read-only native card and table while real SSE is still open and uncommitted");
+                assertOrbMotion(scenario, NativeChatScreen.TAG_REPLY, true, "native-pending-card-motion");
+                nativeGate("card", "end");
+                untilNative(scenario, a -> !a.busy && visible(tag(a, NativeChatScreen.TAG_OPENUI))
+                        && countTag(screen(a), NativeChatScreen.TAG_OPENUI) == 1
+                        && tag(a, NativeChatScreen.TAG_PENDING) == null
+                        && withText(screen(a), "Native completion") != null
+                        && withText(screen(a), "Task") != null && withText(screen(a), "Build") != null
+                        && withText(screen(a), "State") != null && withText(screen(a), "Passed") != null
+                        && !containsWebView(screen(a)), "settled native read-only card and table");
+                assertOrbMotion(scenario, NativeChatScreen.TAG_REPLY, true, "native-finished-reply-motion");
+                setAndroidMotionScale(scenario, 0f);
+                assertOrbMotion(scenario, NativeChatScreen.TAG_REPLY, false, "native-reduced-purple");
+                assertOrbMotion(scenario, NativeChatScreen.TAG_COMPOSER_ORB, false, "native-reduced-silver");
+
+                typeNative(scenario, "Native streaming unsafe tail");
+                tapNative(scenario, NativeChatScreen.TAG_SEND);
+                nativeGate("unsafe", "start");
+                nativeGate("unsafe", "preview");
+                untilNative(scenario, a -> {
+                    View pending = tag(a, NativeChatScreen.TAG_PENDING);
+                    return a.busy && pending != null && countTag(pending, NativeChatScreen.TAG_OPENUI) == 1
+                            && visible(pending.findViewWithTag(NativeChatScreen.TAG_OPENUI)) && !containsButton(pending);
+                }, "safe preview appears before the unsupported suffix");
+                nativeGate("unsafe", "end");
+                String literal = "root = Stack([card])\ncard = Card([CardHeader(\"Native completion\", \"Real partial stream\"), "
+                        + "Table([Col(\"Task\", [\"Build\"]), Col(\"State\", [\"Passed\"])])])"
+                        + "\nunsafe = Button(\"Must remain text\", @action(\"unavailable\"))";
+                untilNative(scenario, a -> {
+                    View pending = tag(a, NativeChatScreen.TAG_PENDING);
+                    return a.busy && pending != null && withText(pending, literal) != null
+                            && countTag(pending, NativeChatScreen.TAG_OPENUI) == 0 && !containsButton(pending);
+                }, "a later unsupported action invalidates the preview and stays literal and non-interactive");
+                nativeGate("unsafe", "finish");
+                untilNative(scenario, a -> !a.busy && tag(a, NativeChatScreen.TAG_PENDING) == null
+                        && withText(screen(a), literal) != null
+                        && countTag(screen(a), NativeChatScreen.TAG_OPENUI) == 1,
+                        "unsupported settled response is text, not an executable card");
+            } finally {
+                try {
+                    nativeGate("card", "start"); nativeGate("card", "preview"); nativeGate("card", "end");
+                    nativeGate("unsafe", "start"); nativeGate("unsafe", "preview");
+                    nativeGate("unsafe", "end"); nativeGate("unsafe", "finish");
+                } finally { setAndroidMotionScale(scenario, originalMotion); }
+            }
+        }
+    }
+
+    @Test
+    public void nativeStopCancelsPartialAndSuppressesLateProviderFrames() throws Exception {
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            assertDashboard(scenario);
+            configureProvider(scenario, MOCK_URL, "mock-openai-model", MOCK_KEY);
+            try {
+                typeNative(scenario, "Native streaming stop");
+                tapNative(scenario, NativeChatScreen.TAG_SEND);
+                nativeGate("stop", "start");
+                untilNative(scenario, a -> a.busy && withText(screen(a), "Partial response before Stop.") != null
+                        && withText(screen(a), "Stop") != null, "stop is available during a real provider stream");
+                tapNative(scenario, NativeChatScreen.TAG_SEND);
+                untilNative(scenario, a -> !a.busy && withText(screen(a), "Stop") == null
+                        && tag(a, NativeChatScreen.TAG_THINKING) == null, "cancel returns controls to idle");
+                nativeGate("stop", "end");
+                // Sending a second fixture request ensures late provider callbacks cannot overwrite it.
+                typeNative(scenario, "Hello after cancel");
+                tapNative(scenario, NativeChatScreen.TAG_SEND);
+                untilNative(scenario, a -> !a.busy && withText(screen(a), "mock openai reply") != null,
+                        "next response completes after stop");
+                org.junit.Assert.assertFalse(onActivity(scenario, a -> a.history.toString().contains("LATE FIXTURE FRAME")));
+                awaitFrame(scenario); screenshot("native-chat-after-stop");
+            } finally {
+                nativeGate("stop", "start"); nativeGate("stop", "end");
+            }
+        }
+    }
+
+    @Test
+    public void nativeProviderErrorRestoresSendWithoutShowingProviderBody() {
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            assertDashboard(scenario);
+            configureProvider(scenario, MOCK_URL, "mock-openai-model", MOCK_KEY);
+            typeNative(scenario, "Native provider error");
+            tapNative(scenario, NativeChatScreen.TAG_SEND);
+            untilNative(scenario, a -> !a.busy && a.history.toString().contains("Native provider error")
+                    && withText(screen(a), "Stop") == null && tag(a, NativeChatScreen.TAG_THINKING) == null,
+                    "failed provider returns composer to idle");
+            org.junit.Assert.assertFalse(onActivity(scenario, a -> a.history.toString().contains("TEST ONLY")));
+            screenshot("native-chat-provider-error");
         }
     }
 
@@ -545,9 +750,7 @@ public class SmokeTest {
                 // Pixel Tablet's natural orientation is landscape, unlike the Pixel phone.
                 // Display rotation, not the assumption that ROTATION_0 means portrait,
                 // determines which direction each device will turn.
-                untilHome(scenario, "(() => { const t = document.querySelector('#composer'); "
-                        + "Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(t,'Rotation draft'); "
-                        + "t.dispatchEvent(new Event('input', {bubbles:true})); return true })()");
+                typeNative(scenario, "Rotation draft");
                 boolean naturalLandscape = onActivity(scenario, a -> {
                     int rotation = a.getWindowManager().getDefaultDisplay().getRotation();
                     boolean landscape = a.getResources().getConfiguration().orientation
