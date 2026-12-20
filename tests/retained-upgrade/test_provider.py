@@ -1,5 +1,5 @@
 import http.client,json,unittest
-from retained_install import serve_fixture
+from retained_install import serve_fixture, ime_visible
 
 class ProviderTest(unittest.TestCase):
     def setUp(self): self.s,self.values,self.accepted,self.rejected=serve_fixture('testseed')
@@ -30,4 +30,12 @@ class ProviderTest(unittest.TestCase):
         self.assertEqual(self.accepted,[1,2]);self.assertEqual(self.rejected,[])
     def test_no_duplicate(self):
         self.ask(1);self.assertEqual(self.ask(1)[0],400);self.assertEqual(self.accepted,[1])
+class ImeTest(unittest.TestCase):
+    def test_reported_by_manager(self):
+        self.assertTrue(ime_visible('mInputShown=true',''))
+    def test_reported_only_by_window_insets(self):
+        self.assertTrue(ime_visible('mInputShown=false','InsetsSource id=19 type=ime frame=[0,730][720,1280] visible=true'))
+        self.assertTrue(ime_visible('','InsetsSource: {19 mType=ime mFrame=[0,730][720,1280] mVisible=true}'))
+    def test_no_back_when_hidden_or_when_only_navigation_visible(self):
+        self.assertFalse(ime_visible('mInputShown=false','InsetsSource id=19 type=ime frame=[0,0][0,0] visible=false\nInsetsSource id=2 type=navigationBars visible=true'))
 if __name__=='__main__':unittest.main()

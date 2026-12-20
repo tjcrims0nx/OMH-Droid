@@ -9,6 +9,11 @@ from identity import APP, evaluate, extract
 def require(ok, msg):
     if not ok: raise RuntimeError(msg)
 
+def ime_visible(manager, displays):
+    # API 34 can report window-insets visibility before/after IMMS's own flag.
+    return (bool(re.search(r'\bmInputShown\s*=\s*true\b', manager)) or
+            bool(re.search(r'\b(?:mType|type)=ime\b[^\r\n]*\b(?:mVisible|visible)=true\b', displays)))
+
 def serve_fixture(nonce, retained=True):
     first, first_reply, second, second_reply = [f'{w}{nonce}' for w in ('Seed','SeedReply','Continue','Retained')]
     secret = 'TestOnly' + secrets.token_hex(20)
@@ -70,6 +75,11 @@ def main():
         require(uid and len(stamp)==1,'missing unambiguous installed identity')
         return [uid[1],stamp[0]]
     require(sh('getprop','ro.kernel.qemu')=='1' and sh('am','get-current-user')=='0' and sh('getprop','ro.build.version.sdk')=='34','not a clean supported emulator profile')
+    # Give the old no-adjustResize activity a deterministic compact portrait canvas.
+    # The default Pixel 6 emulator exposed its bottom composer under the keyboard.
+    if profile=='phone':
+        sh('wm','size','720x1280')
+        sh('wm','density','240')
     pixels=(sh('wm','size').splitlines() or [''])[-1].split()[-1]
     density=(sh('wm','density').splitlines() or [''])[-1].split()[-1]
     require(re.fullmatch(r'[0-9]+x[0-9]+',pixels) and density.isdecimal() and int(density)>0,'unrecognized display')
@@ -105,29 +115,47 @@ def main():
             time.sleep(.25)
         raise RuntimeError('visible control missing: '+hint)
     def text_node(t): return find(lambda n:t.lower() == n.get('text','').lower() and n.get('enabled')=='true', 'enabled named control')
-    def editor(i):
-        def lookup():
-            nodes=[n for n in snapshot() if n.get('class')=='android.widget.EditText']
-            return nodes[i] if i < len(nodes) else None
+    def editors(nodes):
+        return [n for n in nodes if n.get('class')=='android.widget.EditText']
+    def editor(i,count):
         for _ in range(12):
-            n=lookup()
-            if n:return n
-        raise RuntimeError('form field not visible')
+            nodes=editors(snapshot())
+            if len(nodes)==count: return nodes[i]
+        raise RuntimeError('expected visible editor count '+str(count))
     def tap(n):
         pos=re.fullmatch(r'\[(\d+),(\d+)\]\[(\d+),(\d+)\]',n['bounds'])
         require(pos is not None and n.get('enabled')=='true','disabled/invisible control')
         l,t,r,b=map(int,pos.groups());require(r>l and b>t,'empty bounds')
         sh('input','tap',str((l+r)//2),str((t+b)//2))
-    def set_text(n,value):
+    def hide_soft_input():
+        if not ime_visible(sh('dumpsys','input_method'),sh('dumpsys','window','displays')): return
+        sh('input','keyevent','KEYCODE_BACK')
+        deadline=time.monotonic()+8
+        while time.monotonic()<deadline:
+            if not ime_visible(sh('dumpsys','input_method'),sh('dumpsys','window','displays')):return
+            time.sleep(.2)
+        raise RuntimeError('software keyboard did not dismiss')
+    def set_text(i,count,value,password=False):
         require(re.fullmatch(r'[A-Za-z0-9/:.]+',value),'non-fixture text')
-        tap(n);sh('input','keycombination','113','29');sh('input','keyevent','67');sh('input','text',value)
-        if re.search(r'\bmInputShown=true\b', sh('dumpsys','input_method')): sh('input','keyevent','KEYCODE_BACK')
+        tap(editor(i,count))
+        require(editor(i,count).get('focused')=='true','UI editor did not receive focus')
+        sh('input','keycombination','113','29');sh('input','keyevent','67');sh('input','text',value)
+        node=editor(i,count)
+        visible=node.get('text','')
+        if password:
+            # Accessibility may redact this field entirely; only the loopback
+            # server can confirm the exact synthetic credential arrived.
+            require(node.get('password')=='true','wrong password editor state')
+        else:
+            require(visible==value,'not the expected content in the UI editor')
+        hide_soft_input()
+        editor(i,count) # Fail specifically if a Back event closed the dialog/activity.
     def state_msg(t):return find(lambda n:t in n.get('text',''), 'expected reply/history')
     def start():
         result=sh('am','start','-W','-n',APP+'/.MainActivity')
         require('Status: ok' in result,'activity failed to start')
     def send(value):
-        set_text(editor(0),value)
+        set_text(0,1,value)
         tap(text_node('Send'))
     try:
         for setting in ['window_animation_scale','transition_animation_scale','animator_duration_scale']:
@@ -135,8 +163,11 @@ def main():
         sh('input','keyevent','KEYCODE_WAKEUP');sh('wm','dismiss-keyguard')
         sh('settings','put','secure','show_ime_with_hard_keyboard','0')
         start();tap(text_node('Settings'))
-        set_text(editor(0),'http://localhost:18081/v1')
-        set_text(editor(1),model);set_text(editor(2),token);tap(text_node('Save'))
+        set_text(0,3,'http://localhost:18081/v1')
+        set_text(1,3,model);set_text(2,3,token,password=True)
+        tap(text_node('Save'))
+        editor(0,1)
+        print('Saved provider through the original UI; single composer visible',flush=True)
         send(first);state_msg(ans1)
         require(accepted==[1] and not rejected,'old app did not send actual first message')
         screenshot('before.png')
@@ -159,6 +190,26 @@ def main():
             app=APP, baseline=before, candidate=after, package_identity_unchanged=True,
             verified_requests=2, restored_reply_and_credential=True, second_reply_survived_restart=True),indent=2)+'\n')
         print(mode+' retained workspace validated: '+profile)
+    except Exception:
+        # Evidence about control visibility only. Never save raw hierarchy or a
+        # screenshot while the synthetic password editor could be visible.
+        try:
+            nodes=snapshot()
+            visible_controls=[]
+            for n in nodes:
+                caption=n.get('text','').lower()
+                entry={k:n.get(k) for k in ('class','enabled','focused','bounds','password')}
+                if caption in ('send','save','cancel','settings','provider settings'):entry['control']=caption
+                visible_controls.append(entry)
+            (out/'control-state.json').write_text(json.dumps(dict(
+                ime_visible=ime_visible(sh('dumpsys','input_method'),sh('dumpsys','window','displays')),
+                accepted=len(accepted),rejected=len(rejected),controls=visible_controls),indent=2)+'\n')
+            if (not any(n.get('password')=='true' for n in nodes) and
+                any(n.get('text','').lower()=='send' for n in nodes)):
+                screenshot('failure.png')
+        except Exception:
+            pass # Preserve the original test failure and its traceback.
+        raise
     finally:
         server.shutdown();server.server_close();adb('reverse','--remove','tcp:18081');sh('rm','-f',xml_path)
 
