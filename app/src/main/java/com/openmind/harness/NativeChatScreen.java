@@ -4,6 +4,10 @@ import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.res.ColorStateList;
+import android.database.ContentObserver;
+import android.os.Handler;
+import android.os.Looper;
+import android.provider.Settings;
 import android.graphics.Canvas;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -43,6 +47,7 @@ import java.util.ArrayList;
 import java.io.InputStream;
 import java.io.IOException;
 import java.util.List;
+import java.util.function.BooleanSupplier;
 
 /** Native Android workspace. Only status and public display fields cross the Activity seam. */
 final class NativeChatScreen {
@@ -57,6 +62,9 @@ final class NativeChatScreen {
             TAG_SUGGESTION = "omh.native.suggestion", TAG_STARTUP = "omh.native.startup", TAG_HISTORY = "omh.native.history";
     private final Activity activity;
     private final Bitmap logo;
+    private final ContentObserver animatorScaleObserver;
+    private final ChromeOrb composerOrb;
+    private boolean scaleAllowsMotion;
     private final Actions actions;
     private final FrameLayout root;
     private final LinearLayout layout, sidebar, main, history, attachments;
@@ -83,10 +91,32 @@ final class NativeChatScreen {
             mark = BitmapFactory.decodeStream(bytes);
         } catch (IOException ignored) { /* The textual brand remains visible. */ }
         logo = mark;
+        scaleAllowsMotion = currentAnimationScaleAllowsMotion();
+        animatorScaleObserver = new ContentObserver(new Handler(Looper.getMainLooper())) {
+            @Override public void onChange(boolean selfChange) { refreshMotionPreference(); }
+        };
         root = new FrameLayout(context) {
-            @Override protected void onSizeChanged(int w, int h, int ow, int oh) {
-                super.onSizeChanged(w, h, ow, oh);
-                if (w != ow && w != width) { width = w; adaptWidth(); }
+            @Override protected void onMeasure(int widthSpec, int heightSpec) {
+                // Apply the phone/tablet breakpoint before child views are measured.
+                // Requesting a new fixed width from onSizeChanged can leave a rotated
+                // tablet laid out using the preceding, wider workspace constraints.
+                if (MeasureSpec.getMode(widthSpec) != MeasureSpec.UNSPECIFIED) {
+                    int measured = MeasureSpec.getSize(widthSpec);
+                    if (measured != width) { width = measured; adaptWidth(); }
+                }
+                super.onMeasure(widthSpec, heightSpec);
+            }
+
+            @Override protected void onAttachedToWindow() {
+                super.onAttachedToWindow();
+                activity.getContentResolver().registerContentObserver(
+                        Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE), false, animatorScaleObserver);
+                refreshMotionPreference();
+            }
+
+            @Override protected void onDetachedFromWindow() {
+                activity.getContentResolver().unregisterContentObserver(animatorScaleObserver);
+                super.onDetachedFromWindow();
             }
         };
         root.setTag(TAG_SCREEN);
@@ -102,7 +132,18 @@ final class NativeChatScreen {
         layout.addView(sidebar, new LinearLayout.LayoutParams(dp(240), -1));
         sidebar.setVisibility(View.GONE);
 
-        FrameLayout stage = new FrameLayout(context);
+        FrameLayout stage = new FrameLayout(context) {
+            @Override protected void onMeasure(int widthSpec, int heightSpec) {
+                super.onMeasure(widthSpec, heightSpec);
+                View workspace = getChildAt(0);
+                if (workspace == null || workspace.getVisibility() == View.GONE) return;
+                int fitted = workspaceWidth(getMeasuredWidth(), dp(950));
+                if (workspace.getMeasuredWidth() != fitted) {
+                    workspace.measure(MeasureSpec.makeMeasureSpec(fitted, MeasureSpec.EXACTLY),
+                            MeasureSpec.makeMeasureSpec(getMeasuredHeight(), MeasureSpec.EXACTLY));
+                }
+            }
+        };
         layout.addView(stage, new LinearLayout.LayoutParams(0, -1, 1));
         main = column();
         stage.addView(main, new FrameLayout.LayoutParams(-1, -1, Gravity.TOP | Gravity.CENTER_HORIZONTAL));
@@ -165,10 +206,10 @@ final class NativeChatScreen {
         LinearLayout composeRow = row();
         composeRow.setGravity(Gravity.CENTER_VERTICAL);
         composer.addView(composeRow, new LinearLayout.LayoutParams(-1, -2));
-        ChromeOrb chrome = new ChromeOrb(context, false);
-        chrome.setTag(TAG_COMPOSER_ORB);
-        chrome.motion(true);
-        composeRow.addView(chrome, new LinearLayout.LayoutParams(dp(36), dp(36)));
+        composerOrb = new ChromeOrb(context, false, () -> scaleAllowsMotion);
+        composerOrb.setTag(TAG_COMPOSER_ORB);
+        composerOrb.motion(true);
+        composeRow.addView(composerOrb, new LinearLayout.LayoutParams(dp(36), dp(36)));
         draft = new EditText(context);
         draft.setTag(TAG_COMPOSER); draft.setTextSize(15); draft.setTextColor(INK); draft.setHintTextColor(MUTED);
         draft.setHint("Message OpenMind Harness…"); draft.setBackgroundColor(android.graphics.Color.TRANSPARENT);
@@ -345,7 +386,7 @@ final class NativeChatScreen {
 
     private ChromeOrb addAssistantByline(LinearLayout target) {
         LinearLayout byline = row(); byline.setGravity(Gravity.CENTER_VERTICAL);
-        ChromeOrb orb = new ChromeOrb(activity, true); orb.setTag(TAG_REPLY);
+        ChromeOrb orb = new ChromeOrb(activity, true, () -> scaleAllowsMotion); orb.setTag(TAG_REPLY);
         byline.addView(orb, new LinearLayout.LayoutParams(dp(32), dp(32)));
         TextView name = label("ASSISTANT", 11, MUTED);
         name.setLetterSpacing(.10f); name.setPaddingRelative(dp(7), 0, 0, 0);
@@ -456,10 +497,32 @@ final class NativeChatScreen {
         title.setText(wide ? "OpenMind Harness" : "OMH");
         picker.setMaxWidth(dp(width < dp(370) ? 114 : 154));
         menu.setContentDescription(!wide ? "Navigation menu" : sidebarOpen ? "Hide sidebar" : "Show sidebar");
-        ViewGroup.LayoutParams p = main.getLayoutParams();
-        int available = width - (wide && sidebarOpen ? dp(240) : 0);
-        int desired = available > dp(950) ? dp(950) : -1;
-        if (p.width != desired) { p.width = desired; main.setLayoutParams(p); }
+    }
+
+    static int workspaceWidth(int stageWidth, int cap) { return Math.min(stageWidth, cap); }
+
+    private boolean currentAnimationScaleAllowsMotion() {
+        // Read the actual setting in addition to framework animation availability.
+        // A setting change must redraw the Canvas orb even if animation is now paused.
+        return Settings.Global.getFloat(activity.getContentResolver(),
+                Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f;
+    }
+
+    private void refreshMotionPreference() {
+        scaleAllowsMotion = currentAnimationScaleAllowsMotion();
+        composerOrb.invalidate();
+        if (latestOrb != null) latestOrb.invalidate();
+        if (pendingOrb != null) pendingOrb.invalidate();
+    }
+
+    static boolean motionDrawMatches(View value, boolean expectedAnimated) {
+        if (!(value instanceof ChromeOrb)) return false;
+        ChromeOrb orb = (ChromeOrb) value;
+        return orb.drawSerial > 0 && orb.lastDrawWasAnimated == expectedAnimated;
+    }
+
+    static long motionDrawSerial(View value) {
+        return value instanceof ChromeOrb ? ((ChromeOrb) value).drawSerial : -1;
     }
     private List<String> threadNames() {
         List<String> result = new ArrayList<>();
@@ -557,17 +620,25 @@ final class NativeChatScreen {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private static final int[] PURPLE = {0xff240a46,0xffcb73ff,0xff6924c9,0xfffbe5ff,0xffa837f4,0xff260842,0xffe88aff,0xff240a46};
         private static final int[] SILVER = {0xff08090e,0xff2a303a,0xff07080b,0xffb4bccb,0xff181c25,0xff030405,0xff798397,0xff08090e};
-        private boolean moving, pulse;
-        private long settleStart = -1;
+        private final BooleanSupplier scaleAllowsMotion;
+        private boolean moving, pulse, lastDrawWasAnimated;
+        private long settleStart = -1, drawSerial;
         private float radius;
         private SweepGradient chrome;
         private RadialGradient shadow;
-        ChromeOrb(Activity context, boolean tint) {
-            super(context); purple = tint; setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        ChromeOrb(Activity context, boolean tint, BooleanSupplier motionPreference) {
+            super(context);
+            purple = tint;
+            scaleAllowsMotion = motionPreference;
+            setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         }
         void motion(boolean enabled) { moving = enabled; invalidate(); }
         void setPulse(boolean enabled) { pulse = enabled; invalidate(); }
-        void settle() { if (ValueAnimator.areAnimatorsEnabled()) settleStart = android.os.SystemClock.uptimeMillis(); invalidate(); }
+        void settle() {
+            if (scaleAllowsMotion.getAsBoolean() && ValueAnimator.areAnimatorsEnabled())
+                settleStart = android.os.SystemClock.uptimeMillis();
+            invalidate();
+        }
         @Override protected void onWindowVisibilityChanged(int visibility) { super.onWindowVisibilityChanged(visibility); invalidate(); }
         @Override protected void onSizeChanged(int w, int h, int oldW, int oldH) {
             super.onSizeChanged(w,h,oldW,oldH);
@@ -584,7 +655,8 @@ final class NativeChatScreen {
             if (r <= 0) return;
             float x = getWidth() * .5f, y = getHeight() * .5f;
             long now = android.os.SystemClock.uptimeMillis();
-            boolean animate = moving && ValueAnimator.areAnimatorsEnabled() && isShown() && getWindowVisibility() == VISIBLE;
+            boolean animate = moving && scaleAllowsMotion.getAsBoolean() && ValueAnimator.areAnimatorsEnabled()
+                    && isShown() && getWindowVisibility() == VISIBLE;
             long period = purple ? (pulse ? 1900 : 5200) : 3800;
             float angle = animate ? (now % period) * 360f / period : 36;
             if (animate && settleStart >= 0) {
@@ -598,6 +670,8 @@ final class NativeChatScreen {
             paint.setShader(null); paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(1);
             paint.setColor(purple ? 0x99dc8cff : 0x88b4bccb); canvas.drawCircle(x, y, r, paint);
             paint.setStyle(Paint.Style.FILL);
+            lastDrawWasAnimated = animate;
+            drawSerial++;
             if (animate) postInvalidateDelayed(32);
         }
     }

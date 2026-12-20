@@ -23,6 +23,7 @@ import json
 import os
 import re
 import subprocess
+import time
 from threading import Event
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
@@ -35,6 +36,10 @@ NATIVE_GATES = {
     "unsafe": {step: Event() for step in ("start", "preview", "end", "finish")},
     "stop": {step: Event() for step in ("start", "end")},
 }
+# Keep each test scenario bounded, but do not turn a slow emulator frame
+# into a test-provider EOF. Only the explicit driver gate releases text.
+NATIVE_STREAM_SECONDS = 150
+NATIVE_HEARTBEAT_SECONDS = 1
 NATIVE_PROMPTS = {
     "Native streaming card": "card",
     "Native streaming unsafe tail": "unsafe",
@@ -69,25 +74,40 @@ class Handler(BaseHTTPRequestHandler):
             event = {"choices": [{"index": 0, "delta": {"content": text}}]}
             self.wfile.write(b"data: " + json.dumps(event).encode() + b"\n\n")
             self.wfile.flush()
+        # Comments are real SSE keepalives, not text deltas. Flush them while
+        # awaiting the driver so the app's production socket timeout stays intact.
+        deadline = time.monotonic() + NATIVE_STREAM_SECONDS
+        def wait_for(step):
+            while not gates[step].is_set():
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    print(f"Native SSE fixture timed out: {mode}/{step}", flush=True)
+                    return False
+                if gates[step].wait(min(remaining, NATIVE_HEARTBEAT_SECONDS)):
+                    break
+                self.wfile.write(b": waiting\n\n")
+                self.wfile.flush()
+            return True
+
         try:
-            if not gates["start"].wait(30):
+            if not wait_for("start"):
                 return
             if mode == "stop":
                 send_delta("Partial response before Stop.")
-                if not gates["end"].wait(30):
+                if not wait_for("end"):
                     return
                 send_delta(" LATE FIXTURE FRAME MUST NOT BECOME A REPLY")
             else:
                 send_delta(NATIVE_CARD_PREFIX)
-                if not gates["preview"].wait(30):
+                if not wait_for("preview"):
                     return
                 send_delta(NATIVE_CARD_CLOSE)
                 # The candidate can now validate and display the whole card; DONE is held off.
-                if not gates["end"].wait(30):
+                if not wait_for("end"):
                     return
                 if mode == "unsafe":
                     send_delta(NATIVE_UNSUPPORTED_SUFFIX)
-                    if not gates["finish"].wait(30):
+                    if not wait_for("finish"):
                         return
             self.wfile.write(b"data: [DONE]\n\n")
             self.wfile.flush()

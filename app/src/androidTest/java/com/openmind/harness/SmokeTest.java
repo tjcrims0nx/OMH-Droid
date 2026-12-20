@@ -572,52 +572,114 @@ public class SmokeTest {
         } finally { upload.disconnect(); }
     }
 
-    private int[] chromePixels(ActivityScenario<MainActivity> scenario, String orb, String evidence) throws Exception {
-        android.graphics.Rect bounds = onActivity(scenario, a -> {
-            View v = tag(a, orb);
-            org.junit.Assert.assertTrue("orb visible: " + orb, visible(v));
-            int[] origin = new int[2]; v.getLocationOnScreen(origin);
-            // Sample only the inner fill, below the antialiased stroke and outside surrounding text.
-            int side = Math.min(v.getWidth(), v.getHeight()) / 2;
-            int x = origin[0] + (v.getWidth() - side) / 2;
-            int y = origin[1] + (v.getHeight() - side) / 2;
-            return new android.graphics.Rect(x, y, x + side, y + side);
-        });
-        Bitmap frame = InstrumentationRegistry.getInstrumentation().getUiAutomation().takeScreenshot();
-        org.junit.Assert.assertNotNull("real Android framebuffer", frame);
-        try {
-            org.junit.Assert.assertTrue("orb crop inside the framebuffer", bounds.left >= 0 && bounds.top >= 0
-                    && bounds.right <= frame.getWidth() && bounds.bottom <= frame.getHeight() && bounds.width() >= 8);
-            int[] colors = new int[bounds.width() * bounds.height()];
-            frame.getPixels(colors, 0, bounds.width(), bounds.left, bounds.top, bounds.width(), bounds.height());
-            if (evidence != null) nativeFrameEvidence(frame, evidence);
+    private static final class ChromeFrame implements AutoCloseable {
+        final Bitmap image;
+        final android.graphics.Rect crop;
+
+        ChromeFrame(Bitmap image, android.graphics.Rect crop) {
+            this.image = image;
+            this.crop = crop;
+        }
+
+        int[] pixels() {
+            org.junit.Assert.assertTrue("orb crop inside the committed window", crop.left >= 0 && crop.top >= 0
+                    && crop.right <= image.getWidth() && crop.bottom <= image.getHeight() && crop.width() >= 8);
+            int[] colors = new int[crop.width() * crop.height()];
+            image.getPixels(colors, 0, crop.width(), crop.left, crop.top, crop.width(), crop.height());
+            // Do not accept a crop of flat background as proof of a static orb.
+            int reference = colors[0];
+            org.junit.Assert.assertTrue("chrome detail is present in the committed pixels",
+                    java.util.Arrays.stream(colors).anyMatch(color -> color != reference));
             return colors;
-        } finally { frame.recycle(); }
+        }
+
+        @Override public void close() { image.recycle(); }
+    }
+
+    private ChromeFrame chromeFrame(ActivityScenario<MainActivity> scenario, String orb, boolean animated)
+            throws Exception {
+        org.junit.Assert.assertTrue("frame commitment requires the configured API-29+ emulator", android.os.Build.VERSION.SDK_INT >= 29);
+        long deadline = SystemClock.uptimeMillis() + 12000;
+        do {
+            java.util.concurrent.CompletableFuture<ChromeFrame> capture = new java.util.concurrent.CompletableFuture<>();
+            scenario.onActivity(a -> {
+                View v = tag(a, orb);
+                org.junit.Assert.assertTrue("orb visible: " + orb, visible(v));
+                org.junit.Assert.assertTrue("actual hardware-accelerated app surface", v.isHardwareAccelerated());
+                long serial = NativeChatScreen.motionDrawSerial(v);
+                android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
+                v.getViewTreeObserver().registerFrameCommitCallback(() -> main.post(() -> {
+                    if (capture.isDone()) return;
+                    // Frame commit alone does not guarantee SurfaceFlinger has shown that frame.
+                    // Copy the actual app window surface once this orb has drawn the requested mode.
+                    if (tag(a, orb) != v || !visible(v) || NativeChatScreen.motionDrawSerial(v) <= serial
+                            || !NativeChatScreen.motionDrawMatches(v, animated)) {
+                        capture.complete(null);
+                        return;
+                    }
+                    int[] xy = new int[2]; v.getLocationInWindow(xy);
+                    int side = Math.min(v.getWidth(), v.getHeight()) / 2;
+                    int x = xy[0] + (v.getWidth() - side) / 2;
+                    int y = xy[1] + (v.getHeight() - side) / 2;
+                    android.graphics.Rect bounds = new android.graphics.Rect(x, y, x + side, y + side);
+                    View decor = a.getWindow().getDecorView();
+                    Bitmap frame = Bitmap.createBitmap(decor.getWidth(), decor.getHeight(), Bitmap.Config.ARGB_8888);
+                    try {
+                        android.view.PixelCopy.request(a.getWindow(), frame, result -> {
+                            if (result == android.view.PixelCopy.SUCCESS) {
+                                if (!capture.complete(new ChromeFrame(frame, bounds))) frame.recycle();
+                            } else {
+                                frame.recycle();
+                                capture.completeExceptionally(new AssertionError("PixelCopy failed for " + orb + ": " + result));
+                            }
+                        }, main);
+                    } catch (RuntimeException copyFailed) {
+                        frame.recycle();
+                        capture.completeExceptionally(copyFailed);
+                    }
+                }));
+                v.invalidate();
+            });
+            try {
+                ChromeFrame frame = capture.get(Math.max(1, deadline - SystemClock.uptimeMillis()), TimeUnit.MILLISECONDS);
+                if (frame != null) return frame;
+            } finally {
+                // A late callback still releases its bitmap if the compositor misses the deadline.
+                capture.cancel(false);
+            }
+        } while (SystemClock.uptimeMillis() < deadline);
+        throw new AssertionError("No committed " + (animated ? "animated" : "reduced-motion") + " chrome frame: " + orb);
     }
 
     private void assertOrbMotion(ActivityScenario<MainActivity> scenario, String orb, boolean animated, String prefix)
             throws Exception {
-        onActivity(scenario, a -> { tag(a, orb).invalidate(); return null; });
-        awaitFrame(scenario);
-        int[] initial = chromePixels(scenario, orb, prefix + "-first");
+        int[] initial;
+        try (ChromeFrame first = chromeFrame(scenario, orb, animated)) {
+            initial = first.pixels();
+            nativeFrameEvidence(first.image, prefix + "-first");
+        }
         for (int i = 0; i < 4; i++) {
             SystemClock.sleep(130);
-            int[] next = chromePixels(scenario, orb, null);
-            org.junit.Assert.assertEquals(initial.length, next.length);
-            int changed = 0;
-            for (int p = 0; p < initial.length; p++) {
-                if (Math.abs(android.graphics.Color.red(initial[p]) - android.graphics.Color.red(next[p])) > 9
-                        || Math.abs(android.graphics.Color.green(initial[p]) - android.graphics.Color.green(next[p])) > 9
-                        || Math.abs(android.graphics.Color.blue(initial[p]) - android.graphics.Color.blue(next[p])) > 9) changed++;
+            try (ChromeFrame nextFrame = chromeFrame(scenario, orb, animated)) {
+                int[] next = nextFrame.pixels();
+                org.junit.Assert.assertEquals(initial.length, next.length);
+                int changed = 0;
+                for (int p = 0; p < initial.length; p++) {
+                    if (Math.abs(android.graphics.Color.red(initial[p]) - android.graphics.Color.red(next[p])) > 9
+                            || Math.abs(android.graphics.Color.green(initial[p]) - android.graphics.Color.green(next[p])) > 9
+                            || Math.abs(android.graphics.Color.blue(initial[p]) - android.graphics.Color.blue(next[p])) > 9) changed++;
+                }
+                if (animated && changed >= Math.max(5, initial.length / 12)) {
+                    nativeFrameEvidence(nextFrame.image, prefix + "-changed");
+                    return;
+                }
+                if (!animated) {
+                    org.junit.Assert.assertArrayEquals("reduced-motion chrome must remain static", initial, next);
+                    if (i == 3) nativeFrameEvidence(nextFrame.image, prefix + "-still");
+                }
             }
-            if (animated && changed >= Math.max(5, initial.length / 12)) {
-                chromePixels(scenario, orb, prefix + "-changed");
-                return;
-            }
-            if (!animated) org.junit.Assert.assertArrayEquals("reduced-motion chrome must remain static", initial, next);
         }
         if (animated) org.junit.Assert.fail("Chrome did not move in actual emulator pixels: " + orb);
-        chromePixels(scenario, orb, prefix + "-still");
     }
 
     @Test
@@ -632,7 +694,7 @@ public class SmokeTest {
                 typeNative(scenario, "Native streaming card");
                 tapNative(scenario, NativeChatScreen.TAG_SEND);
                 untilNative(scenario, a -> a.busy && visible(tag(a, NativeChatScreen.TAG_THINKING))
-                        && withText(screen(a), "Thinking…") != null, "thinking before provider first bytes");
+                        && withText(screen(a), "Thinking…") != null, "thinking before the first provider text delta");
                 assertOrbMotion(scenario, NativeChatScreen.TAG_THINKING, true, "native-thinking-motion");
                 assertOrbMotion(scenario, NativeChatScreen.TAG_COMPOSER_ORB, true, "native-silver-composer-motion");
                 nativeGate("card", "start");
