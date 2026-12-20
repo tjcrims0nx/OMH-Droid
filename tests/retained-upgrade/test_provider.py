@@ -20,9 +20,9 @@ class ProviderTest(unittest.TestCase):
         self.assertEqual(self.ask(1),(200,self.values[1]));self.assertEqual(self.ask(2),(200,self.values[3]))
         self.assertEqual(self.accepted,[1,2]);self.assertEqual(self.rejected,[])
     def test_no_missing_credential(self):
-        self.assertEqual(self.ask(1,'wrong')[0],400);self.assertEqual(self.accepted,[])
+        self.assertEqual(self.ask(1,'wrong')[0],400);self.assertEqual(self.accepted,[]);self.assertEqual(self.rejected,['incorrect_credential'])
     def test_no_lost_history(self):
-        self.ask(1);self.assertEqual(self.ask(2,drop=True)[0],400);self.assertEqual(self.accepted,[1])
+        self.ask(1);self.assertEqual(self.ask(2,drop=True)[0],400);self.assertEqual(self.accepted,[1]);self.assertEqual(self.rejected,['incorrect_chat_history'])
     def test_alpha_uses_old_credential_after_rejection(self):
         self.s.shutdown();self.s.server_close()
         self.s,self.values,self.accepted,self.rejected=serve_fixture('testseed',retained=False)

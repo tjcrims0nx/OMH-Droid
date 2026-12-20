@@ -16,30 +16,38 @@ def ime_visible(manager, displays):
 
 def serve_fixture(nonce, retained=True):
     first, first_reply, second, second_reply = [f'{w}{nonce}' for w in ('Seed','SeedReply','Continue','Retained')]
-    secret = 'TestOnly' + secrets.token_hex(20)
+    # A new lowercase-only credential avoids Shift/IME adaptation of injected
+    # key events on the original alpha's Password EditText; still exact/auth'd.
+    secret = 'testonly' + secrets.token_hex(20)
     model = 'fixture' + nonce
     transcript = [('user',first), ('assistant',first_reply), ('user',second)]
     accepted = []
     rejected = []
+    class RejectedRequest(Exception):
+        pass
+    def expect(ok, reason):
+        if not ok:raise RejectedRequest(reason)
     class Provider(BaseHTTPRequestHandler):
         def log_message(self, *_): pass
         def do_POST(self):
             try:
                 count = len(accepted)
-                require(count < 2 and self.path == '/v1/chat/completions', 'unexpected request')
-                require(self.headers.get('Authorization') == 'Bearer '+secret, 'saved credential not used')
+                expect(count < 2 and self.path == '/v1/chat/completions', 'unexpected_route_or_duplicate')
+                expect(self.headers.get('Authorization') == 'Bearer '+secret, 'incorrect_credential')
                 size = int(self.headers.get('Content-Length','-1'))
-                require(0 < size < 16384,'bad length')
+                expect(0 < size < 16384,'invalid_body_length')
                 body = json.loads(self.rfile.read(size))
-                require(body.get('model') == model, 'saved model not used')
-                require([(m['role'],m['content']) for m in body['messages']] == transcript[:1 if count == 0 else 3], 'wrong history')
-                require((body.get('stream') is True) if count and retained else ('stream' not in body), 'unexpected client')
+                expect(body.get('model') == model, 'incorrect_model')
+                expect([(m['role'],m['content']) for m in body['messages']] == transcript[:1 if count == 0 else 3], 'incorrect_chat_history')
+                expect((body.get('stream') is True) if count and retained else ('stream' not in body), 'wrong_client_mode')
                 response = json.dumps({'choices':[{'message':{'content':first_reply if count == 0 else second_reply},'finish_reason':'stop'}]}).encode()
                 accepted.append(count+1)
                 self.send_response(200); self.send_header('Content-Type','application/json'); self.send_header('Content-Length',str(len(response))); self.end_headers()
                 self.wfile.write(response)
-            except Exception:
-                rejected.append(True); self.send_error(400)
+            except RejectedRequest as e:
+                rejected.append(str(e)); self.send_error(400)
+            except (ValueError, KeyError, TypeError, OSError):
+                rejected.append('malformed_body_or_transport'); self.send_error(400)
     server = HTTPServer(('127.0.0.1',0),Provider)
     threading.Thread(target=server.serve_forever,daemon=True).start()
     return server, (first,first_reply,second,second_reply,secret,model), accepted,rejected
@@ -75,7 +83,7 @@ def main():
         require(uid and len(stamp)==1,'missing unambiguous installed identity')
         return [uid[1],stamp[0]]
     require(sh('getprop','ro.kernel.qemu')=='1' and sh('am','get-current-user')=='0' and sh('getprop','ro.build.version.sdk')=='34','not a clean supported emulator profile')
-    # Give the old no-adjustResize activity a deterministic compact portrait canvas.
+    # Give the old activity a deterministic compact portrait canvas.
     # The default Pixel 6 emulator exposed its bottom composer under the keyboard.
     if profile=='phone':
         sh('wm','size','720x1280')
@@ -139,7 +147,13 @@ def main():
         require(re.fullmatch(r'[A-Za-z0-9/:.]+',value),'non-fixture text')
         tap(editor(i,count))
         require(editor(i,count).get('focused')=='true','UI editor did not receive focus')
-        sh('input','keycombination','113','29');sh('input','keyevent','67');sh('input','text',value)
+        if password:
+            # Fresh emulator + first-time provider setup: the app deliberately
+            # presents this field empty. Avoid CTRL+A/DEL on a password editor.
+            for offset in range(0,len(value),8):
+                sh('input','text',value[offset:offset+8])
+        else:
+            sh('input','keycombination','113','29');sh('input','keyevent','67');sh('input','text',value)
         node=editor(i,count)
         visible=node.get('text','')
         if password:
@@ -203,7 +217,7 @@ def main():
                 visible_controls.append(entry)
             (out/'control-state.json').write_text(json.dumps(dict(
                 ime_visible=ime_visible(sh('dumpsys','input_method'),sh('dumpsys','window','displays')),
-                accepted=len(accepted),rejected=len(rejected),controls=visible_controls),indent=2)+'\n')
+                accepted=len(accepted),rejected=len(rejected),rejection_categories=rejected,controls=visible_controls),indent=2)+'\n')
             if (not any(n.get('password')=='true' for n in nodes) and
                 any(n.get('text','').lower()=='send' for n in nodes)):
                 screenshot('failure.png')
