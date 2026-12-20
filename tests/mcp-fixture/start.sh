@@ -7,7 +7,7 @@ umask 077
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -sha256 -subj /CN=OMH-CI-CA \
   -addext basicConstraints=critical,CA:TRUE -addext keyUsage=critical,keyCertSign,cRLSign \
   -keyout "$certdir/ca.key" -out "$certdir/ca.pem" >/dev/null 2>&1
-openssl req -newkey rsa:2048 -nodes -subj /CN=localhost \
+openssl req -newkey rsa:2048 -nodes -subj /CN=omh-ci-fixture.invalid \
   -keyout "$certdir/server.key" -out "$certdir/server.csr" >/dev/null 2>&1
 printf '%s\n' 'basicConstraints=critical,CA:FALSE' 'keyUsage=critical,digitalSignature,keyEncipherment' \
   'extendedKeyUsage=serverAuth' 'subjectAltName=IP:127.0.0.1' > "$certdir/server.ext"

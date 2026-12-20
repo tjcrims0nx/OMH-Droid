@@ -5,6 +5,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { handleRPC } from './evidence-bridge/evidence/server.mjs';
+import { tryNativeProviderFixture } from './native-provider.mjs';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 
 const [key, cert] = process.argv.slice(2);
@@ -40,6 +41,7 @@ createServer({ key: readFileSync(key), cert: readFileSync(cert), minVersion: 'TL
         res.writeHead(204).end();
         return;
       }
+      if (await tryNativeProviderFixture(req, res)) return;
       if (!['POST', 'DELETE'].includes(req.method) || (!modes.has(req.url) && !evidenceModes.has(req.url))) {
         res.writeHead(404).end();
         return;

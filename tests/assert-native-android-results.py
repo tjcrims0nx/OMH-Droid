@@ -4,8 +4,11 @@ from pathlib import Path
 import sys
 import xml.etree.ElementTree as ET
 
-EXPECTED = 31
+EXPECTED = 34
 REQUIRED = {
+    "customProviderFormUsesKeystoreAndRealTlsWithoutForwardingBearer",
+    "startupStatusTerminalPaintsBeforeRestoredNativeWorkspace",
+    "visiblePhoneTabletNavigationAndAllSettingsRoutes",
     "nativeLaunchSendsThroughProviderAndKeepsChatsSeparate",
     "nativeOpenUIShowsThinkingThenPartialThenInlineCard",
     "nativeStopCancelsPartialAndSuppressesLateProviderFrames",
