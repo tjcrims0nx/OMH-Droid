@@ -1,5 +1,13 @@
 name: Android APK
-on: [push, workflow_dispatch]
+on:
+  push:
+    # Exact proof-only pushes use android-exact-artifact.yml. Any actual app,
+    # Gradle, or existing fixture/test change still runs this ordinary gate.
+    paths-ignore:
+      - '.github/workflows/android.yml'
+      - '.github/workflows/android-exact-artifact.yml'
+      - 'tests/exact-apk/**'
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
