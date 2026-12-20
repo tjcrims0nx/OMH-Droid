@@ -528,7 +528,7 @@ final class NativeChatScreen {
     private int dp(float value) { return Math.round(activity.getResources().getDisplayMetrics().density * value); }
     private TextView label(String words, float size, int color) {
         TextView v = new TextView(activity); v.setText(words); v.setTextSize(size); v.setTextColor(color);
-        v.setBreakStrategy(0);
+        if (android.os.Build.VERSION.SDK_INT >= 29) v.setBreakStrategy(android.graphics.text.LineBreaker.BREAK_STRATEGY_SIMPLE);
         return v;
     }
     private Button button(String name, boolean primary, Runnable action) {
