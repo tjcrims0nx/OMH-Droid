@@ -47,6 +47,23 @@ class PreflightTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "preexisting user apps"):
                     verify.Device("phone")
 
+    def test_alpha_capitalized_controls_still_match_exact_labels(self):
+        for shown, expected in (("SETTINGS", "Settings"), ("SAVE", "Save"), ("CANCEL", "Cancel")):
+            self.assertTrue(verify.visible_text({"text": shown}, expected))
+            self.assertFalse(verify.visible_text({"text": shown+" OTHER"}, expected))
+        device = verify.Device.__new__(verify.Device)
+        nodes = iter(({"text": "SETTINGS"}, {"text": "PROVIDER SETTINGS"}, {"text": "PROVIDER SETTINGS"}))
+        def visible_node(pkg, selector, label):
+            self.assertEqual(verify.STABLE, pkg)
+            node = next(nodes)
+            self.assertTrue(selector(node), label)
+            return node
+        with patch.object(device, "find", side_effect=visible_node), \
+             patch.object(device, "tap") as tap, \
+             patch.object(device, "snapshot", return_value=[{"class": "android.widget.EditText"}]):
+            device.open_provider(verify.STABLE)
+        tap.assert_called_once_with({"text": "SETTINGS"})
+
     def test_launcher_resolves_original_and_split_app_id(self):
         header = "priority=0 preferredOrder=0 match=0x108000\n"
         stable = verify.STABLE + "/.MainActivity"

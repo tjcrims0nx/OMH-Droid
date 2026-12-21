@@ -47,6 +47,12 @@ def validate_install_identity(apk, installed):
             ("/data/user/0/" + package, "/data/data/" + package), "unexpected app storage identity")
 
 
+def visible_text(node, label):
+    # Native Material buttons in public Alpha expose uppercase accessibility
+    # captions; use whole-label matching, never substrings or editor values.
+    return node.get("text", "").casefold() == label.casefold()
+
+
 def launcher_component(pkg, resolution):
     components = [line.strip() for line in resolution.splitlines()
                   if re.fullmatch(r"[A-Za-z0-9_.]+/[A-Za-z0-9_.$]+", line.strip())]
@@ -146,15 +152,18 @@ class Device:
 
     def find(self, pkg, pred, hint):
         deadline = time.monotonic() + 35
+        hits, nodes = [], []
         while time.monotonic() < deadline:
-            hits = [n for n in self.snapshot(pkg) if n.get("enabled") == "true" and pred(n)]
+            nodes = self.snapshot(pkg)
+            hits = [n for n in nodes if n.get("enabled") == "true" and pred(n)]
             if len(hits) == 1:
                 return hits[0]
             time.sleep(0.15)
-        raise ValueError("missing or ambiguous visible control: " + hint)
+        raise ValueError(f"missing or ambiguous visible control: {hint} ({len(hits)} matches in "
+                         f"{len(nodes)} nodes scoped to {pkg})")
 
     def text(self, pkg, text):
-        return self.find(pkg, lambda n: n.get("text") == text, text)
+        return self.find(pkg, lambda n: visible_text(n, text), text)
 
     def tap(self, node):
         pos = re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", node.get("bounds", ""))
@@ -183,7 +192,7 @@ class Device:
 
     def open_settings(self, pkg):
         entry = self.find(pkg, lambda n: n.get("content-desc") == "Navigation menu"
-                          or n.get("text") == "Settings", "workspace navigation")
+                          or visible_text(n, "Settings"), "workspace navigation")
         if entry.get("content-desc") == "Navigation menu":
             self.tap(entry)
             entry = self.text(pkg, "Settings")
@@ -193,7 +202,7 @@ class Device:
         self.open_settings(pkg)
         # On the public Java Alpha Settings directly opens the form. The Kotlin
         # builds first open a settings list. Distinguish a title from its row.
-        entry = self.find(pkg, lambda n: n.get("text") == "Provider settings",
+        entry = self.find(pkg, lambda n: visible_text(n, "Provider settings"),
                           "provider settings entry or form title")
         if not any(n.get("class") == "android.widget.EditText" for n in self.snapshot(pkg)):
             self.tap(entry)
@@ -264,8 +273,8 @@ class Device:
     def preview_smoke(self):
         self.launch(PREVIEW)
         self.tap(self.find(PREVIEW, lambda n: n.get("content-desc") == "New chat", "new-chat button"))
-        self.tap(self.find(PREVIEW, lambda n: n.get("text", "").startswith("Plan a project"),
-                           "chat suggestion"))
+        self.tap(self.find(PREVIEW, lambda n: n.get("content-desc") == "Plan a project",
+                           "Plan a project suggestion"))
         self.editor(PREVIEW, "Plan a project")
         # Deliberately do not send even the synthetic draft to a provider.
         self.launch(PREVIEW)
