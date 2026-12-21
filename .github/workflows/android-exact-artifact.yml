@@ -1,7 +1,7 @@
 name: Android exact test APK acceptance
 on:
   push:
-    branches: [test/android-native-chat]
+    branches: [test/android-native-chat, test/mobile-ui-polish-20261221]
     paths:
       - '.github/workflows/android-exact-artifact.yml'
       - 'tests/exact-apk/**'
