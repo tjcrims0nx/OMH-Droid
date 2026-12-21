@@ -143,10 +143,29 @@ def main():
             if not ime_visible(sh('dumpsys','input_method'),sh('dumpsys','window','displays')):return
             time.sleep(.2)
         raise RuntimeError('software keyboard did not dismiss')
-    def set_text(i,count,value,password=False):
+    def provider_editor(label,password=False,focused=False):
+        def matches(node):
+            if (node.get('class')!='android.widget.EditText' or node.get('enabled')!='true'
+                    or (focused and node.get('focused')!='true')):
+                return False
+            if password:
+                return node.get('password')=='true'
+            return node.get('password')!='true' and node.get('text')==label
+        return find(matches,'legacy provider editor')
+    def set_text(i,count,value,password=False,legacy_label=None):
         require(re.fullmatch(r'[A-Za-z0-9/:.]+',value),'non-fixture text')
-        tap(editor(i,count))
-        require(editor(i,count).get('focused')=='true','UI editor did not receive focus')
+        if legacy_label is None:
+            tap(editor(i,count))
+            require(editor(i,count).get('focused')=='true','UI editor did not receive focus')
+        else:
+            # Traverse the old dialog without tapping stale coordinates after IME resize.
+            for attempt in range(6):
+                if provider_editor(legacy_label,password).get('focused')=='true':
+                    break
+                if attempt < 5:
+                    sh('input','keyevent','KEYCODE_TAB')
+            else:
+                raise RuntimeError('legacy provider editor did not receive keyboard focus')
         if password:
             # Fresh emulator + first-time provider setup: the app deliberately
             # presents this field empty. Avoid CTRL+A/DEL on a password editor.
@@ -154,7 +173,7 @@ def main():
                 sh('input','text',value[offset:offset+8])
         else:
             sh('input','keycombination','113','29');sh('input','keyevent','67');sh('input','text',value)
-        node=editor(i,count)
+        node=editor(i,count) if legacy_label is None else provider_editor(value,password,focused=True)
         visible=node.get('text','')
         if password:
             # Accessibility may redact this field entirely; only the loopback
@@ -163,7 +182,11 @@ def main():
         else:
             require(visible==value,'not the expected content in the UI editor')
         hide_soft_input()
-        editor(i,count) # Fail specifically if a Back event closed the dialog/activity.
+        # Fail specifically if a Back event closed the dialog/activity.
+        if legacy_label is None:
+            editor(i,count)
+        else:
+            provider_editor(value,password)
     def state_msg(t):return find(lambda n:t in n.get('text',''), 'expected reply/history')
     def start():
         result=sh('am','start','-W','-n',APP+'/.MainActivity')
@@ -177,8 +200,10 @@ def main():
         sh('input','keyevent','KEYCODE_WAKEUP');sh('wm','dismiss-keyguard')
         sh('settings','put','secure','show_ime_with_hard_keyboard','0')
         start();tap(text_node('Settings'))
-        set_text(0,3,'http://localhost:18081/v1')
-        set_text(1,3,model);set_text(2,3,token,password=True)
+        text_node('Provider settings')
+        set_text(0,3,'http://localhost:18081/v1',legacy_label='https://api.openai.com/v1')
+        set_text(1,3,model,legacy_label='Model ID')
+        set_text(2,3,token,password=True,legacy_label='API key')
         tap(text_node('Save'))
         editor(0,1)
         print('Saved provider through the original UI; single composer visible',flush=True)
