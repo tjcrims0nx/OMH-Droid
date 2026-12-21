@@ -47,6 +47,32 @@ class PreflightTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "preexisting user apps"):
                     verify.Device("phone")
 
+    def test_launcher_resolves_original_and_split_app_id(self):
+        header = "priority=0 preferredOrder=0 match=0x108000\n"
+        stable = verify.STABLE + "/.MainActivity"
+        preview = verify.PREVIEW + "/com.openmind.harness.MainActivity"
+        self.assertEqual(stable, verify.launcher_component(verify.STABLE, header+stable))
+        self.assertEqual(preview, verify.launcher_component(verify.PREVIEW, header+preview))
+        for wrong in (stable, "No activity found", preview+"\n"+preview, verify.PREVIEW+"/.MainActivity"):
+            with self.subTest(wrong=wrong):
+                with self.assertRaisesRegex(ValueError, "expected launcher component"):
+                    verify.launcher_component(verify.PREVIEW, wrong)
+
+    def test_launcher_requires_real_workspace_even_without_activity_status_line(self):
+        device = verify.Device.__new__(verify.Device)
+        component = verify.PREVIEW + "/com.openmind.harness.MainActivity"
+        with patch.object(device, "shell", side_effect=(component, "", "Status: ok\nTotalTime: 275")), \
+             patch.object(device, "find", return_value={"content-desc": "New chat"}) as find:
+            device.launch(verify.PREVIEW)
+            target, test, _ = find.call_args.args
+            self.assertEqual(verify.PREVIEW, target)
+            self.assertTrue(test({"content-desc": "New chat"}))
+            self.assertFalse(test({"text": "Open Termux"}))
+        with patch.object(device, "shell", side_effect=(component, "", "Status: ok\nTotalTime: 275")), \
+             patch.object(device, "find", side_effect=ValueError("missing visible workspace")):
+            with self.assertRaisesRegex(ValueError, "missing visible workspace"):
+                device.launch(verify.PREVIEW)
+
     def test_installed_hash_and_package_scoped_path(self):
         good = {"package": verify.PREVIEW, "sha256": "c"*64, "uid": 10201,
                 "dataDir": "/data/user/0/com.openmind.harness.preview"}

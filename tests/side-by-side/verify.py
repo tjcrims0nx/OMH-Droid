@@ -47,6 +47,17 @@ def validate_install_identity(apk, installed):
             ("/data/user/0/" + package, "/data/data/" + package), "unexpected app storage identity")
 
 
+def launcher_component(pkg, resolution):
+    components = [line.strip() for line in resolution.splitlines()
+                  if re.fullmatch(r"[A-Za-z0-9_.]+/[A-Za-z0-9_.$]+", line.strip())]
+    expected = {pkg + "/com.openmind.harness.MainActivity"}
+    if pkg == STABLE:
+        expected.add(pkg + "/.MainActivity")
+    require(len(components) == 1 and components[0] in expected,
+            "Android did not resolve the expected launcher component for " + pkg)
+    return components[0]
+
+
 def hash_file(path):
     with path.open("rb") as f:
         return hashlib.file_digest(f, "sha256").hexdigest()
@@ -108,12 +119,18 @@ class Device:
         return self.adb("shell", *args)
 
     def launch(self, pkg):
-        # No restart data reset: force-stop merely opens a fresh process.
+        # Resolve the installed launcher first, then start its exact component.
+        # am -W may omit its informational Activity line; verify actual native
+        # workspace visibility in the intended app's UI instead of parsing it.
+        route = ("-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER")
+        resolved = self.shell("cmd", "package", "resolve-activity", "--brief", "--user", "0", *route, "-p", pkg)
+        component = launcher_component(pkg, resolved)
         self.shell("am", "force-stop", pkg)
-        result = self.shell("am", "start", "-W", "-a", "android.intent.action.MAIN",
-                            "-c", "android.intent.category.LAUNCHER", "-p", pkg)
-        require("Status: ok" in result and re.search(rf"(?m)^Activity: {re.escape(pkg)}/", result),
-                "launcher did not start the chosen package")
+        result = self.shell("am", "start", "-W", "--user", "0", *route, "-n", component)
+        require(re.search(r"(?m)^Status:\s*ok\s*$", result), "Android could not start " + component)
+        self.find(pkg, lambda n: n.get("content-desc") == "New chat"
+                  or n.get("text") == "OPENMIND / HARNESS", "native workspace in the launched app")
+        print("Resolved launcher and observed native workspace: " + pkg, file=sys.stderr)
 
     def snapshot(self, pkg):
         try:
