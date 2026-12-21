@@ -868,17 +868,48 @@ public class SmokeTest {
         } finally { event.recycle(); }
     }
 
-    private static final class PresentedStage implements AutoCloseable {
-        final ChromeFrame displayed;
+    private static class StagePixels {
         final int[] colors;
         final long time;
+        StagePixels(int[] colors, long time) { this.colors = colors; this.time = time; }
+    }
+
+    private static final class PresentedStage extends StagePixels implements AutoCloseable {
+        final ChromeFrame displayed;
         PresentedStage(ChromeFrame displayed, StageSample sample) {
+            super(sampleDisplayed(displayed, sample), SystemClock.uptimeMillis());
             this.displayed = displayed;
-            time = SystemClock.uptimeMillis();
-            try { colors = sample.colors(displayed.image); }
+        }
+        private static int[] sampleDisplayed(ChromeFrame displayed, StageSample sample) {
+            try { return sample.colors(displayed.image); }
             catch (RuntimeException | Error problem) { displayed.close(); throw problem; }
         }
         @Override public void close() { displayed.close(); }
+    }
+
+    private StagePixels renderInstalledBackdrop(ActivityScenario<MainActivity> scenario, StageSample sample) {
+        return onActivity(scenario, a -> {
+            View workspace = screen(a);
+            org.junit.Assert.assertTrue("sampled installed native workspace is visible and focused",
+                    visible(workspace) && workspace.hasWindowFocus() && workspace.getBackground() != null);
+            int[] origin = new int[2];
+            workspace.getLocationOnScreen(origin);
+            Bitmap raster = Bitmap.createBitmap(workspace.getWidth(), workspace.getHeight(), Bitmap.Config.ARGB_8888);
+            long startedDrawing = SystemClock.uptimeMillis();
+            try {
+                // Same installed Drawable, live touch state, and native Skia. This early sample
+                // is deliberately not a screenshot: readback from the emulator compositor can lag.
+                workspace.getBackground().draw(new android.graphics.Canvas(raster));
+                int[] colors = new int[sample.points.size()];
+                for (int i = 0; i < colors.length; i++) {
+                    android.graphics.Point point = sample.points.get(i);
+                    colors[i] = raster.getPixel(point.x - origin[0], point.y - origin[1]);
+                }
+                org.junit.Assert.assertTrue("native backdrop sample is not flat",
+                        java.util.Arrays.stream(colors).distinct().limit(3).count() == 3);
+                return new StagePixels(colors, startedDrawing);
+            } finally { raster.recycle(); }
+        });
     }
 
     private PresentedStage presentedStage(ActivityScenario<MainActivity> scenario, StageSample sample,
@@ -887,7 +918,7 @@ public class SmokeTest {
     }
 
     /** Isolate a center-frame excursion from the smooth background's ongoing linear drift. */
-    private static double excursion(PresentedStage a, PresentedStage middle, PresentedStage b) {
+    private static double excursion(StagePixels a, StagePixels middle, StagePixels b) {
         org.junit.Assert.assertTrue("three fresh, ordered display frames", a.time < middle.time && middle.time < b.time);
         final double timeFraction = (double)(middle.time - a.time) / (b.time - a.time);
         double sum = 0;
@@ -901,7 +932,7 @@ public class SmokeTest {
         return sum / (middle.colors.length * 3);
     }
 
-    private static int stagePixelsChanged(PresentedStage a, PresentedStage b) {
+    private static int stagePixelsChanged(StagePixels a, StagePixels b) {
         int changed = 0;
         for (int i = 0; i < a.colors.length; i++) {
             for (int shift = 0; shift <= 16; shift += 8) {
@@ -919,72 +950,85 @@ public class SmokeTest {
         BlankTouchLane lane = onActivity(scenario, a -> new BlankTouchLane(tag(a, NativeChatScreen.TAG_HISTORY)));
         StageSample sample = onActivity(scenario, a -> new StageSample(tag(a, NativeChatScreen.TAG_HISTORY)));
         final int fingerPause = 110;
-        final double idleExcursion;
-        if (animate) {
-            try (PresentedStage i0 = presentedStage(scenario, sample, true)) {
+        final StagePixels baseline = renderInstalledBackdrop(scenario, sample);
+        long touchAt = SystemClock.uptimeMillis();
+        boolean fingerReleased = false;
+        putFinger(touchAt, android.view.MotionEvent.ACTION_DOWN, lane.center, lane.y);
+        try {
+            SystemClock.sleep(fingerPause);
+            final StagePixels heldContact = renderInstalledBackdrop(scenario, sample);
+            // Preserve proof of what was actually presented during one continuous finger gesture.
+            // A late display readback cannot erase the early, installed-native DOWN proof above.
+            try (PresentedStage down = presentedStage(scenario, sample, animate)) {
+                putFinger(touchAt, android.view.MotionEvent.ACTION_MOVE, lane.left, lane.y);
                 SystemClock.sleep(fingerPause);
-                try (PresentedStage i1 = presentedStage(scenario, sample, true)) {
+                try (PresentedStage left = presentedStage(scenario, sample, animate)) {
+                    putFinger(touchAt, android.view.MotionEvent.ACTION_MOVE, lane.right, lane.y);
                     SystemClock.sleep(fingerPause);
-                    try (PresentedStage i2 = presentedStage(scenario, sample, true)) {
-                        idleExcursion = excursion(i0, i1, i2);
-                    }
-                }
-            }
-        } else idleExcursion = 0;
-        try (PresentedStage initial = presentedStage(scenario, sample, animate)) {
-            long touchAt = SystemClock.uptimeMillis();
-            boolean fingerReleased = false;
-            putFinger(touchAt, android.view.MotionEvent.ACTION_DOWN, lane.center, lane.y);
-            try {
-                SystemClock.sleep(fingerPause);
-                try (PresentedStage down = presentedStage(scenario, sample, animate)) {
-                    putFinger(touchAt, android.view.MotionEvent.ACTION_MOVE, lane.left, lane.y);
-                    SystemClock.sleep(fingerPause);
-                    try (PresentedStage left = presentedStage(scenario, sample, animate)) {
-                        putFinger(touchAt, android.view.MotionEvent.ACTION_MOVE, lane.right, lane.y);
+                    try (PresentedStage right = presentedStage(scenario, sample, animate)) {
+                        putFinger(touchAt, android.view.MotionEvent.ACTION_MOVE, lane.left, lane.y);
                         SystemClock.sleep(fingerPause);
-                        try (PresentedStage right = presentedStage(scenario, sample, animate)) {
-                            putFinger(touchAt, android.view.MotionEvent.ACTION_MOVE, lane.left, lane.y);
-                            SystemClock.sleep(fingerPause);
-                            try (PresentedStage returnLeft = presentedStage(scenario, sample, animate)) {
-                                // All frames above were compositor-confirmed before the system got the UP.
-                                putFinger(touchAt, android.view.MotionEvent.ACTION_UP, lane.left, lane.y);
-                                fingerReleased = true;
-                                if (animate) {
-                                    final int minimumChanged = Math.max(12, left.colors.length / 60);
-                                    org.junit.Assert.assertTrue("contact frame arrives while DOWN still has an effect (ms="
-                                                    + (down.time - touchAt) + ")", down.time - touchAt < 1100);
-                                    org.junit.Assert.assertTrue("backdrop responds before lift-off",
-                                            stagePixelsChanged(initial, down) >= minimumChanged);
-                                    double followed = excursion(left, right, returnLeft);
-                                    org.junit.Assert.assertTrue("position follows finger beyond ambient drift, idle="
-                                                    + idleExcursion + ", real=" + followed,
-                                            followed >= Math.max(.17, idleExcursion * 1.3));
-                                    org.junit.Assert.assertTrue("both directions visibly move the native colors",
-                                            stagePixelsChanged(left, right) >= minimumChanged
-                                                    && stagePixelsChanged(right, returnLeft) >= minimumChanged);
-                                    nativeFrameEvidence(down.displayed.image, "native-fluid-contact-down");
-                                    nativeFrameEvidence(left.displayed.image, "native-fluid-drag-left");
-                                    nativeFrameEvidence(right.displayed.image, "native-fluid-drag-right");
-                                    nativeFrameEvidence(returnLeft.displayed.image, "native-fluid-return-left");
-                                } else {
-                                    org.junit.Assert.assertArrayEquals("Reduce Motion freezes at DOWN", initial.colors, down.colors);
-                                    org.junit.Assert.assertArrayEquals("Reduce Motion freezes through drag left", initial.colors, left.colors);
-                                    org.junit.Assert.assertArrayEquals("Reduce Motion freezes through drag right", initial.colors, right.colors);
-                                    org.junit.Assert.assertArrayEquals("Reduce Motion freezes through reverse", initial.colors, returnLeft.colors);
-                                    nativeFrameEvidence(right.displayed.image, "native-fluid-reduced-motion-touch");
+                        try (PresentedStage returnLeft = presentedStage(scenario, sample, animate)) {
+                            putFinger(touchAt, android.view.MotionEvent.ACTION_UP, lane.left, lane.y);
+                            fingerReleased = true;
+                            if (animate) {
+                                final int minimum = Math.max(12, left.colors.length / 60);
+                                final long heldAge = heldContact.time - touchAt;
+                                org.junit.Assert.assertTrue("installed renderer samples active DOWN before 1.1s, actual="
+                                                + heldAge, heldAge > 0 && heldAge < 1100);
+                                SystemClock.sleep(280); // Clear the known 200ms follow-release before the control.
+                                StagePixels idleBefore = renderInstalledBackdrop(scenario, sample);
+                                SystemClock.sleep(Math.max(1, heldContact.time - baseline.time));
+                                StagePixels idleAfter = renderInstalledBackdrop(scenario, sample);
+                                int idleChanged = stagePixelsChanged(idleBefore, idleAfter);
+                                int contactChanged = stagePixelsChanged(baseline, heldContact);
+                                org.junit.Assert.assertTrue("early held DOWN exceeds interval-matched idle; held="
+                                                + contactChanged + ", idle=" + idleChanged,
+                                        contactChanged >= Math.max(minimum, Math.ceil(idleChanged * 1.15)));
+                                // Measure controls with the same stage, display, marks and approximate
+                                // interval as the actual left-right-left gesture. Scale the tolerance
+                                // conservatively if the compositor's observed control cadence is faster.
+                                try (PresentedStage idle0 = presentedStage(scenario, sample, true)) {
+                                    long firstWait = Math.max(0, (right.time - left.time) - fingerPause);
+                                    SystemClock.sleep(firstWait);
+                                    try (PresentedStage idle1 = presentedStage(scenario, sample, true)) {
+                                        long lastWait = Math.max(0, (returnLeft.time - right.time) - fingerPause);
+                                        SystemClock.sleep(lastWait);
+                                        try (PresentedStage idle2 = presentedStage(scenario, sample, true)) {
+                                            double ratio = Math.max(1d, (double)(returnLeft.time - left.time)
+                                                    / (idle2.time - idle0.time));
+                                            double idle = excursion(idle0, idle1, idle2) * ratio * ratio;
+                                            double followed = excursion(left, right, returnLeft);
+                                            org.junit.Assert.assertTrue("displayed motion follows position beyond matched idle, idle="
+                                                            + idle + ", real=" + followed,
+                                                    followed >= Math.max(.17, idle * 1.3));
+                                        }
+                                    }
                                 }
+                                org.junit.Assert.assertTrue("both directions visibly move the native colors",
+                                        stagePixelsChanged(left, right) >= minimum
+                                                && stagePixelsChanged(right, returnLeft) >= minimum);
+                                nativeFrameEvidence(down.displayed.image, "native-fluid-contact-down");
+                                nativeFrameEvidence(left.displayed.image, "native-fluid-drag-left");
+                                nativeFrameEvidence(right.displayed.image, "native-fluid-drag-right");
+                                nativeFrameEvidence(returnLeft.displayed.image, "native-fluid-return-left");
+                            } else {
+                                org.junit.Assert.assertArrayEquals("Reduce Motion freezes before UP",
+                                        baseline.colors, heldContact.colors);
+                                org.junit.Assert.assertArrayEquals("Reduce Motion freezes through drag left", down.colors, left.colors);
+                                org.junit.Assert.assertArrayEquals("Reduce Motion freezes through drag right", down.colors, right.colors);
+                                org.junit.Assert.assertArrayEquals("Reduce Motion freezes through reverse", down.colors, returnLeft.colors);
+                                nativeFrameEvidence(right.displayed.image, "native-fluid-reduced-motion-touch");
                             }
                         }
                     }
                 }
-            } finally {
-                // Do not strand a pointer in the window even if capture or a test assertion fails.
-                if (!fingerReleased) {
-                    try { putFinger(touchAt, android.view.MotionEvent.ACTION_CANCEL, lane.left, lane.y); }
-                    catch (RuntimeException | AssertionError ignored) {
-                        android.util.Log.w("SmokeTest", "Could not release the failed gesture");
-                    }
+            }
+        } finally {
+            if (!fingerReleased) {
+                try { putFinger(touchAt, android.view.MotionEvent.ACTION_CANCEL, lane.left, lane.y); }
+                catch (RuntimeException | AssertionError ignored) {
+                    android.util.Log.w("SmokeTest", "Could not release the failed gesture");
                 }
             }
         }

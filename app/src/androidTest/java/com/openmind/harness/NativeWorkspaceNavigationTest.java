@@ -180,6 +180,7 @@ public final class NativeWorkspaceNavigationTest {
             }
             require(By.text("Model provider"));
             click("Anthropic");
+            if (!wide) awaitProviderDialogFocusReturn(scenario);
             verifyProvider(scenario, wide);
 
             openSettings(scenario);
@@ -229,6 +230,27 @@ public final class NativeWorkspaceNavigationTest {
             }
         }
         return null;
+    }
+
+    /** Wait for the actual activity window to receive input again after the provider dialog closes. */
+    private void awaitProviderDialogFocusReturn(ActivityScenario<MainActivity> scenario) {
+        assertTrue("Provider dialog visibly dismissed before reopening the phone menu",
+                device.wait(Until.gone(By.text("Model provider")), WAIT_MS));
+        long deadline = android.os.SystemClock.uptimeMillis() + WAIT_MS;
+        boolean wasFocused = false;
+        do {
+            AtomicReference<Boolean> focused = new AtomicReference<>(false);
+            scenario.onActivity(a -> {
+                View menu = a.getWindow().getDecorView().findViewWithTag(NativeChatScreen.TAG_MENU);
+                focused.set(a.hasWindowFocus() && menu != null && menu.hasWindowFocus()
+                        && menu.isEnabled() && menu.isShown() && menu.getGlobalVisibleRect(new Rect()));
+            });
+            // A disjoint frame later, the same target must still belong to the focused app window.
+            if (focused.get() && wasFocused) return;
+            wasFocused = focused.get();
+            android.os.SystemClock.sleep(80);
+        } while (android.os.SystemClock.uptimeMillis() < deadline);
+        throw new AssertionError("Phone menu did not regain real window focus after the provider dialog closed");
     }
 
     private void verifyProvider(ActivityScenario<MainActivity> scenario, boolean wide) {
