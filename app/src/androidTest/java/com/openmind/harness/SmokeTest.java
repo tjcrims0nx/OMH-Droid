@@ -748,6 +748,270 @@ public class SmokeTest {
         if (animated) org.junit.Assert.fail("Chrome did not move in actual emulator pixels: " + orb);
     }
 
+    /** Sample only unobstructed workspace pixels, never the moving chrome or a text cursor. */
+    private void assertStageCurrents(ActivityScenario<MainActivity> scenario, boolean moving) throws Exception {
+        StageSample sample = onActivity(scenario, a -> new StageSample(tag(a, NativeChatScreen.TAG_HISTORY)));
+        int[] baseline;
+        String prefix = moving ? "native-purple-currents" : "native-purple-currents-reduced";
+        try (ChromeFrame first = chromeFrame(scenario, NativeChatScreen.TAG_COMPOSER_ORB, moving)) {
+            // chromeFrame's disjoint compositor marks prove this is an actual newly presented screen.
+            baseline = sample.colors(first.image);
+            nativeFrameEvidence(first.image, prefix + "-first");
+        }
+        for (int attempt = 0; attempt < (moving ? 5 : 2); attempt++) {
+            SystemClock.sleep(850);
+            try (ChromeFrame next = chromeFrame(scenario, NativeChatScreen.TAG_COMPOSER_ORB, moving)) {
+                int[] colors = sample.colors(next.image);
+                if (!moving) {
+                    org.junit.Assert.assertArrayEquals("Reduce Motion freezes the workspace, not just the orbs", baseline, colors);
+                    if (attempt == 1) nativeFrameEvidence(next.image, prefix + "-still");
+                } else {
+                    int changed = 0;
+                    for (int i = 0; i < colors.length; i++) {
+                        int a = baseline[i], b = colors[i];
+                        if (Math.abs((a & 255) - (b & 255)) >= 2
+                                || Math.abs(((a >> 16) & 255) - ((b >> 16) & 255)) >= 2) changed++;
+                    }
+                    if (changed >= Math.max(8, colors.length / 90)) {
+                        nativeFrameEvidence(next.image, prefix + "-changed");
+                        return;
+                    }
+                }
+            }
+        }
+        if (moving) org.junit.Assert.fail("The original purple lights never moved in the displayed workspace");
+    }
+
+    private static final class StageSample {
+        private final java.util.ArrayList<android.graphics.Point> points = new java.util.ArrayList<>();
+        private static android.graphics.Rect rect(View v) {
+            int[] xy = new int[2]; v.getLocationOnScreen(xy);
+            return new android.graphics.Rect(xy[0], xy[1], xy[0] + v.getWidth(), xy[1] + v.getHeight());
+        }
+        private static void excludeLeaves(View v, java.util.ArrayList<android.graphics.Rect> excludes) {
+            if (!v.isShown()) return;
+            if (v instanceof ViewGroup) {
+                ViewGroup g = (ViewGroup)v;
+                for (int i = 0; i < g.getChildCount(); i++) excludeLeaves(g.getChildAt(i), excludes);
+            } else {
+                android.graphics.Rect r = rect(v); r.inset(-4,-4); excludes.add(r);
+            }
+        }
+        StageSample(View history) {
+            org.junit.Assert.assertTrue("visible native chat history", visible(history));
+            android.graphics.Rect area = rect((View)history.getParent());
+            area.inset(12,12);
+            java.util.ArrayList<android.graphics.Rect> excludes = new java.util.ArrayList<>();
+            excludeLeaves(history, excludes);
+            for (int y = area.top; y < area.bottom; y += Math.max(4,area.height()/48))
+                for (int x = area.left; x < area.right; x += Math.max(4,area.width()/72)) {
+                    boolean blank = true;
+                    for (android.graphics.Rect r : excludes) if (r.contains(x,y)) { blank = false; break; }
+                    if (blank) points.add(new android.graphics.Point(x,y));
+                }
+            org.junit.Assert.assertTrue("enough unobstructed backdrop samples", points.size() >= 128);
+        }
+        int[] colors(Bitmap frame) {
+            int[] data = new int[points.size()];
+            for (int i=0;i<data.length;i++) {
+                android.graphics.Point p = points.get(i);
+                data[i] = frame.getPixel(p.x,p.y);
+            }
+            org.junit.Assert.assertTrue("purple field has real color variation",
+                    java.util.Arrays.stream(data).distinct().limit(3).count() == 3);
+            return data;
+        }
+    }
+
+    private static final class BlankTouchLane {
+        final int left, center, right, y;
+        BlankTouchLane(View history) {
+            org.junit.Assert.assertTrue("native chat history is visible", visible(history));
+            android.widget.ScrollView transcript = (android.widget.ScrollView) history.getParent();
+            org.junit.Assert.assertFalse("new chat cannot scroll downward", transcript.canScrollVertically(1));
+            org.junit.Assert.assertFalse("new chat cannot scroll upward", transcript.canScrollVertically(-1));
+            ViewGroup content = (ViewGroup) history;
+            org.junit.Assert.assertTrue("welcome and suggestions are rendered", content.getChildCount() > 0);
+            android.graphics.Rect area = StageSample.rect(transcript);
+            int afterWelcome = StageSample.rect(content.getChildAt(0)).bottom;
+            int blankTop = Math.max(area.top + 12, afterWelcome + 12);
+            org.junit.Assert.assertTrue("blank strip below welcome and above composer", area.bottom - blankTop >= 48);
+            left = area.left + area.width() / 5;
+            center = area.centerX();
+            right = area.right - area.width() / 5;
+            y = blankTop + (area.bottom - blankTop) / 2;
+            // Exclude any painted or interactive content in the entire movement lane.
+            java.util.ArrayList<android.graphics.Rect> protectedRects = new java.util.ArrayList<>();
+            StageSample.excludeLeaves(history, protectedRects);
+            for (android.graphics.Rect r : protectedRects) {
+                org.junit.Assert.assertFalse("finger path crosses foreground content",
+                        android.graphics.Rect.intersects(r, new android.graphics.Rect(left, y - 3, right + 1, y + 4)));
+            }
+        }
+    }
+
+    private static void putFinger(long start, int action, int x, int y) {
+        android.view.MotionEvent.PointerProperties finger = new android.view.MotionEvent.PointerProperties();
+        finger.id = 0; finger.toolType = android.view.MotionEvent.TOOL_TYPE_FINGER;
+        android.view.MotionEvent.PointerCoords coords = new android.view.MotionEvent.PointerCoords();
+        coords.x = x; coords.y = y;
+        coords.pressure = action == android.view.MotionEvent.ACTION_UP || action == android.view.MotionEvent.ACTION_CANCEL ? 0f : 1f;
+        coords.size = .1f;
+        android.view.MotionEvent event = android.view.MotionEvent.obtain(
+                start, SystemClock.uptimeMillis(), action, 1,
+                new android.view.MotionEvent.PointerProperties[]{finger},
+                new android.view.MotionEvent.PointerCoords[]{coords},
+                0, 0, 1f, 1f, 0, 0, android.view.InputDevice.SOURCE_TOUCHSCREEN, 0);
+        try {
+            org.junit.Assert.assertTrue("device input dispatcher accepted finger action " + action,
+                    InstrumentationRegistry.getInstrumentation().getUiAutomation().injectInputEvent(event, true));
+        } finally { event.recycle(); }
+    }
+
+    private static final class PresentedStage implements AutoCloseable {
+        final ChromeFrame displayed;
+        final int[] colors;
+        final long time;
+        PresentedStage(ChromeFrame displayed, StageSample sample) {
+            this.displayed = displayed;
+            time = SystemClock.uptimeMillis();
+            try { colors = sample.colors(displayed.image); }
+            catch (RuntimeException | Error problem) { displayed.close(); throw problem; }
+        }
+        @Override public void close() { displayed.close(); }
+    }
+
+    private PresentedStage presentedStage(ActivityScenario<MainActivity> scenario, StageSample sample,
+                                          boolean animate) throws Exception {
+        return new PresentedStage(chromeFrame(scenario, NativeChatScreen.TAG_COMPOSER_ORB, animate), sample);
+    }
+
+    /** Isolate a center-frame excursion from the smooth background's ongoing linear drift. */
+    private static double excursion(PresentedStage a, PresentedStage middle, PresentedStage b) {
+        org.junit.Assert.assertTrue("three fresh, ordered display frames", a.time < middle.time && middle.time < b.time);
+        final double timeFraction = (double)(middle.time - a.time) / (b.time - a.time);
+        double sum = 0;
+        for (int i = 0; i < middle.colors.length; i++) {
+            for (int shift = 0; shift <= 16; shift += 8) {
+                int low = a.colors[i] >>> shift & 255, high = b.colors[i] >>> shift & 255;
+                int actual = middle.colors[i] >>> shift & 255;
+                sum += Math.abs(actual - (low + (high - low) * timeFraction));
+            }
+        }
+        return sum / (middle.colors.length * 3);
+    }
+
+    private static int stagePixelsChanged(PresentedStage a, PresentedStage b) {
+        int changed = 0;
+        for (int i = 0; i < a.colors.length; i++) {
+            for (int shift = 0; shift <= 16; shift += 8) {
+                if (Math.abs((a.colors[i] >>> shift & 255) - (b.colors[i] >>> shift & 255)) >= 2) {
+                    changed++;
+                    break;
+                }
+            }
+        }
+        return changed;
+    }
+
+    private void assertFluidFollowsRealDeviceTouch(ActivityScenario<MainActivity> scenario, boolean animate)
+            throws Exception {
+        BlankTouchLane lane = onActivity(scenario, a -> new BlankTouchLane(tag(a, NativeChatScreen.TAG_HISTORY)));
+        StageSample sample = onActivity(scenario, a -> new StageSample(tag(a, NativeChatScreen.TAG_HISTORY)));
+        final int fingerPause = 110;
+        final double idleExcursion;
+        if (animate) {
+            try (PresentedStage i0 = presentedStage(scenario, sample, true)) {
+                SystemClock.sleep(fingerPause);
+                try (PresentedStage i1 = presentedStage(scenario, sample, true)) {
+                    SystemClock.sleep(fingerPause);
+                    try (PresentedStage i2 = presentedStage(scenario, sample, true)) {
+                        idleExcursion = excursion(i0, i1, i2);
+                    }
+                }
+            }
+        } else idleExcursion = 0;
+        try (PresentedStage initial = presentedStage(scenario, sample, animate)) {
+            long touchAt = SystemClock.uptimeMillis();
+            boolean fingerReleased = false;
+            putFinger(touchAt, android.view.MotionEvent.ACTION_DOWN, lane.center, lane.y);
+            try {
+                SystemClock.sleep(fingerPause);
+                try (PresentedStage down = presentedStage(scenario, sample, animate)) {
+                    putFinger(touchAt, android.view.MotionEvent.ACTION_MOVE, lane.left, lane.y);
+                    SystemClock.sleep(fingerPause);
+                    try (PresentedStage left = presentedStage(scenario, sample, animate)) {
+                        putFinger(touchAt, android.view.MotionEvent.ACTION_MOVE, lane.right, lane.y);
+                        SystemClock.sleep(fingerPause);
+                        try (PresentedStage right = presentedStage(scenario, sample, animate)) {
+                            putFinger(touchAt, android.view.MotionEvent.ACTION_MOVE, lane.left, lane.y);
+                            SystemClock.sleep(fingerPause);
+                            try (PresentedStage returnLeft = presentedStage(scenario, sample, animate)) {
+                                // All frames above were compositor-confirmed before the system got the UP.
+                                putFinger(touchAt, android.view.MotionEvent.ACTION_UP, lane.left, lane.y);
+                                fingerReleased = true;
+                                if (animate) {
+                                    final int minimumChanged = Math.max(12, left.colors.length / 60);
+                                    org.junit.Assert.assertTrue("contact frame arrives while DOWN still has an effect (ms="
+                                                    + (down.time - touchAt) + ")", down.time - touchAt < 1100);
+                                    org.junit.Assert.assertTrue("backdrop responds before lift-off",
+                                            stagePixelsChanged(initial, down) >= minimumChanged);
+                                    double followed = excursion(left, right, returnLeft);
+                                    org.junit.Assert.assertTrue("position follows finger beyond ambient drift, idle="
+                                                    + idleExcursion + ", real=" + followed,
+                                            followed >= Math.max(.17, idleExcursion * 1.3));
+                                    org.junit.Assert.assertTrue("both directions visibly move the native colors",
+                                            stagePixelsChanged(left, right) >= minimumChanged
+                                                    && stagePixelsChanged(right, returnLeft) >= minimumChanged);
+                                    nativeFrameEvidence(down.displayed.image, "native-fluid-contact-down");
+                                    nativeFrameEvidence(left.displayed.image, "native-fluid-drag-left");
+                                    nativeFrameEvidence(right.displayed.image, "native-fluid-drag-right");
+                                    nativeFrameEvidence(returnLeft.displayed.image, "native-fluid-return-left");
+                                } else {
+                                    org.junit.Assert.assertArrayEquals("Reduce Motion freezes at DOWN", initial.colors, down.colors);
+                                    org.junit.Assert.assertArrayEquals("Reduce Motion freezes through drag left", initial.colors, left.colors);
+                                    org.junit.Assert.assertArrayEquals("Reduce Motion freezes through drag right", initial.colors, right.colors);
+                                    org.junit.Assert.assertArrayEquals("Reduce Motion freezes through reverse", initial.colors, returnLeft.colors);
+                                    nativeFrameEvidence(right.displayed.image, "native-fluid-reduced-motion-touch");
+                                }
+                            }
+                        }
+                    }
+                }
+            } finally {
+                // Do not strand a pointer in the window even if capture or a test assertion fails.
+                if (!fingerReleased) {
+                    try { putFinger(touchAt, android.view.MotionEvent.ACTION_CANCEL, lane.left, lane.y); }
+                    catch (RuntimeException | AssertionError ignored) {
+                        android.util.Log.w("SmokeTest", "Could not release the failed gesture");
+                    }
+                }
+            }
+        }
+        onActivity(scenario, a -> {
+            EditText composer = (EditText)tag(a, NativeChatScreen.TAG_COMPOSER);
+            org.junit.Assert.assertEquals("blank touch is not delivered as text input", 0, composer.length());
+            org.junit.Assert.assertFalse("blank touch did not open a new prompt or submit one", a.busy);
+            org.junit.Assert.assertTrue("suggestion still exists after touching the background",
+                    visible(tag(a, NativeChatScreen.TAG_SUGGESTION)));
+            return null;
+        });
+    }
+
+    private void assertFluidLeavesNativeSuggestionClickable(ActivityScenario<MainActivity> scenario) {
+        android.graphics.Rect hit = onActivity(scenario, a -> {
+            View suggestion = tag(a, NativeChatScreen.TAG_SUGGESTION);
+            org.junit.Assert.assertTrue("suggestion has native coordinates", visible(suggestion));
+            return StageSample.rect(suggestion);
+        });
+        long start = SystemClock.uptimeMillis();
+        putFinger(start, android.view.MotionEvent.ACTION_DOWN, hit.centerX(), hit.centerY());
+        putFinger(start, android.view.MotionEvent.ACTION_UP, hit.centerX(), hit.centerY());
+        untilNative(scenario, a -> "Plan a project".contentEquals(
+                ((EditText)tag(a, NativeChatScreen.TAG_COMPOSER)).getText()) && !a.busy,
+                "real suggestion tap still populates the native draft without sending");
+    }
+
     @Test
     public void nativeOpenUIShowsThinkingThenPartialThenInlineCard() throws Exception {
         try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
@@ -759,6 +1023,13 @@ public class SmokeTest {
             movingActivity = onActivity(scenario, a -> a);
             movingScenario = scenario;
             try {
+                setAndroidMotionScale(scenario, 1f);
+                assertStageCurrents(scenario, true);
+                assertFluidFollowsRealDeviceTouch(scenario, true);
+                setAndroidMotionScale(scenario, 0f);
+                assertStageCurrents(scenario, false);
+                assertFluidFollowsRealDeviceTouch(scenario, false);
+                assertFluidLeavesNativeSuggestionClickable(scenario);
                 setAndroidMotionScale(scenario, 1f);
                 typeNative(scenario, "Native streaming card");
                 tapNative(scenario, NativeChatScreen.TAG_SEND);

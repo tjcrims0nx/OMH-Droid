@@ -12,6 +12,8 @@ import android.graphics.ColorFilter
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.PixelFormat
+import android.graphics.Point
+import android.graphics.Rect
 import android.graphics.RadialGradient
 import android.graphics.Shader
 import android.graphics.SweepGradient
@@ -30,8 +32,11 @@ import android.text.InputFilter
 import android.text.InputType
 import android.text.TextUtils
 import android.text.TextWatcher
+import android.view.animation.PathInterpolator
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -135,6 +140,91 @@ class NativeChatScreen(private val activity: Activity, private val actions: Acti
 
     init {
         root = object : FrameLayout(activity) {
+            private val slop = ViewConfiguration.get(context).scaledTouchSlop
+            private val visibleBounds = Rect()
+            private val rootOffset = Point()
+            private var candidate = false
+            private var canFollow = false
+            private var following = false
+            private var downX = 0f
+            private var downY = 0f
+
+            // Observing, not intercepting: deliver the same event and return the native result unchanged.
+            override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+                val x = event.x
+                val y = event.y
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        downX = x
+                        downY = y
+                        candidate = width > 0 && height > 0 && blankTranscript(x, y)
+                        canFollow = candidate && noScrollRange()
+                        following = false
+                        if (candidate) (background as? PurpleStage)?.pullToward(x / width, y / height)
+                    }
+                    MotionEvent.ACTION_MOVE -> if (candidate) {
+                        val followable = canFollow && noScrollRange()
+                        var stayedNear = nearDown(x, y)
+                        var stayedBlank = blankTranscript(x, y)
+                        for (i in 0 until event.historySize) {
+                            val oldX = event.getHistoricalX(i)
+                            val oldY = event.getHistoricalY(i)
+                            if (!nearDown(oldX, oldY)) stayedNear = false
+                            if (followable && stayedBlank && !blankTranscript(oldX, oldY)) stayedBlank = false
+                        }
+                        if (!stayedBlank || !stayedNear && !followable) cancelPull()
+                        else if (!stayedNear || following) {
+                            if (!followable) cancelPull()
+                            else {
+                                following = true
+                                (background as? PurpleStage)?.pullToward(x / width, y / height, tracking = true)
+                            }
+                        }
+                    }
+                    MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_POINTER_DOWN -> cancelPull()
+                    MotionEvent.ACTION_UP -> {
+                        if (following || !nearDown(x, y) || !blankTranscript(x, y)) cancelPull()
+                        candidate = false
+                    }
+                }
+                return super.dispatchTouchEvent(event)
+            }
+
+            private fun cancelPull() {
+                if (candidate) (background as? PurpleStage)?.releasePull()
+                candidate = false
+                canFollow = false
+                following = false
+            }
+
+            private fun noScrollRange() = !scroll.canScrollVertically(1) && !scroll.canScrollVertically(-1)
+
+            private fun nearDown(x: Float, y: Float): Boolean {
+                val dx = x - downX
+                val dy = y - downY
+                return dx * dx + dy * dy <= slop.toFloat() * slop
+            }
+
+            private fun blankTranscript(x: Float, y: Float): Boolean {
+                if ((background as? PurpleStage)?.acceptsPull != true ||
+                    !getGlobalVisibleRect(visibleBounds, rootOffset)) return false
+                val px = (rootOffset.x + x).toInt()
+                val py = (rootOffset.y + y).toInt()
+                return scroll.getGlobalVisibleRect(visibleBounds) && visibleBounds.contains(px, py) &&
+                    !occupied(history, px, py)
+            }
+
+            private fun occupied(view: View, x: Int, y: Int): Boolean {
+                if (!view.isShown || !view.getGlobalVisibleRect(visibleBounds) || !visibleBounds.contains(x, y)) return false
+                if (view.background != null || view.isClickable || view.isLongClickable || view !is android.view.ViewGroup) {
+                    return true
+                }
+                for (index in 0 until view.childCount) {
+                    if (occupied(view.getChildAt(index), x, y)) return true
+                }
+                return false
+            }
+
             override fun onMeasure(widthSpec: Int, heightSpec: Int) {
                 // Apply the breakpoint before measuring children so rotation never uses the old width.
                 if (MeasureSpec.getMode(widthSpec) != MeasureSpec.UNSPECIFIED) {
@@ -146,6 +236,14 @@ class NativeChatScreen(private val activity: Activity, private val actions: Acti
                 }
                 super.onMeasure(widthSpec, heightSpec)
             }
+            override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+                super.onWindowFocusChanged(hasWindowFocus)
+                syncStageMotion(this)
+            }
+            override fun onVisibilityAggregated(isVisible: Boolean) {
+                super.onVisibilityAggregated(isVisible)
+                if (isVisible) syncStageMotion(this) else (background as? PurpleStage)?.motion(false)
+            }
             override fun onAttachedToWindow() {
                 super.onAttachedToWindow()
                 activity.contentResolver.registerContentObserver(
@@ -155,6 +253,7 @@ class NativeChatScreen(private val activity: Activity, private val actions: Acti
                 refreshMotionPreference()
             }
             override fun onDetachedFromWindow() {
+                (background as? PurpleStage)?.motion(false)
                 activity.contentResolver.unregisterContentObserver(animatorScaleObserver)
                 super.onDetachedFromWindow()
             }
@@ -575,8 +674,16 @@ class NativeChatScreen(private val activity: Activity, private val actions: Acti
         activity.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f,
     ) > 0f
 
+    private fun syncStageMotion(host: View) {
+        (host.background as? PurpleStage)?.motion(
+            scaleAllowsMotion && ValueAnimator.areAnimatorsEnabled() && host.isAttachedToWindow &&
+                host.isShown && host.windowVisibility == View.VISIBLE && host.hasWindowFocus(),
+        )
+    }
+
     private fun refreshMotionPreference() {
         scaleAllowsMotion = currentAnimationScaleAllowsMotion()
+        syncStageMotion(root)
         composerOrb.invalidate()
         latestOrb?.invalidate()
         pending?.orb?.invalidate()
@@ -830,27 +937,197 @@ class NativeChatScreen(private val activity: Activity, private val actions: Acti
     }
 
     private class PurpleStage : Drawable() {
+        // The original OMH Android OpenUI stage (mobile-openui/desktop/visuals.css):
+        // 11s/15s alternate, starting 4s/9s into their legs. No extra lights or overlay.
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val ease = PathInterpolator(.42f, 0f, .58f, 1f)
+        private val trailing = RadialGradient(
+            .92f, .21f, .72f, intArrayOf(0x8844245b.toInt(), 0x6644245b, 0x00aa61df, 0x339753d7, 0x0044245b),
+            floatArrayOf(0f, .59f, .71f, .73f, 1f), Shader.TileMode.CLAMP,
+        )
+        private val leading = RadialGradient(
+            .08f, .78f, .78f, intArrayOf(0xa4302047.toInt(), 0x70302047, 0x007e42c4, 0x307e42c4, 0x00302047),
+            floatArrayOf(0f, .57f, .71f, .74f, 1f), Shader.TileMode.CLAMP,
+        )
+        private var base: LinearGradient? = null
+        private val trailingPull = LightPull()
+        private val leadingPull = LightPull()
+        private var start = -1L
+        private var elapsed = 0L
+        private val frame = Runnable { invalidateSelf() }
+
+        val acceptsPull: Boolean get() = start >= 0L
+
+        fun pullToward(x: Float, y: Float, tracking: Boolean = false) {
+            if (!acceptsPull) return
+            val now = SystemClock.uptimeMillis()
+            val ax = x - .92f
+            val ay = y - .21f
+            val bx = x - .08f
+            val by = y - .78f
+            // Blend across the diagonal instead of switching the stronger bend abruptly.
+            val trailingWeight = (.5f + .62f * (bx * bx + by * by - ax * ax - ay * ay)).coerceIn(0f, 1f)
+            trailingPull.toward(ax, ay, x, y, trailingWeight, tracking, now)
+            leadingPull.toward(bx, by, x, y, 1f - trailingWeight, tracking, now)
+            invalidateSelf()
+        }
+
+        fun releasePull() {
+            if (!acceptsPull) return
+            val now = SystemClock.uptimeMillis()
+            trailingPull.release(now)
+            leadingPull.release(now)
+            invalidateSelf()
+        }
+
+        // Reuse the existing two lights. Nearer light responds more; no flash, tint or layer.
+        private class LightPull {
+            private var since = -1L
+            private var cancelling = false
+            private var tracking = false
+            private var fromX = 0f
+            private var fromY = 0f
+            private var targetX = 0f
+            private var targetY = 0f
+            var contactX = 0f
+                private set
+            var contactY = 0f
+                private set
+            var bendWeight = 0f
+                private set
+            var x = 0f
+                private set
+            var y = 0f
+                private set
+
+            fun toward(dx: Float, dy: Float, atX: Float, atY: Float, bend: Float, follow: Boolean, now: Long) {
+                sample(now)
+                contactX = atX
+                contactY = atY
+                bendWeight = bend
+                since = now
+                cancelling = false
+                tracking = follow
+                fromX = x
+                fromY = y
+                val reach = .12f * (1f - (dx * dx + dy * dy) * .8f).coerceIn(0f, 1f)
+                targetX = (dx * reach).coerceIn(-.038f, .038f)
+                targetY = (dy * reach).coerceIn(-.038f, .038f)
+            }
+
+            fun release(now: Long) {
+                sample(now)
+                if (since < 0L) return
+                since = now
+                cancelling = true
+                fromX = x
+                fromY = y
+            }
+
+            fun sample(now: Long) {
+                if (since < 0L) return
+                val age = now - since
+                if (cancelling) {
+                    if (age >= 200L) clear() else {
+                        val rest = 1f - smooth(age / 200f)
+                        x = fromX * rest
+                        y = fromY * rest
+                    }
+                } else if (tracking || age < 180L) {
+                    // A faster ease for successive samples keeps the bend under a moving finger.
+                    val phase = smooth(if (tracking) (age / 80f).coerceAtMost(1f) else age / 180f)
+                    x = fromX + (targetX - fromX) * phase
+                    y = fromY + (targetY - fromY) * phase
+                } else if (age < 1160L) {
+                    val release = 1f - smooth((age - 180L) / 980f)
+                    x = targetX * release
+                    y = targetY * release
+                } else clear()
+            }
+
+            private fun smooth(t: Float) = t * t * (3f - 2f * t)
+
+            fun clear() {
+                since = -1L
+                x = 0f
+                y = 0f
+            }
+        }
+
+        fun motion(enabled: Boolean) {
+            if (enabled == acceptsPull) return
+            val now = SystemClock.uptimeMillis()
+            if (enabled) start = now else {
+                elapsed += now - start
+                start = -1L
+                trailingPull.clear()
+                leadingPull.clear()
+                unscheduleSelf(frame)
+            }
+            invalidateSelf()
+        }
+
+        override fun onBoundsChange(bounds: Rect) {
+            super.onBoundsChange(bounds)
+            base = if (bounds.isEmpty) null else LinearGradient(
+                bounds.left.toFloat(), bounds.top.toFloat(), bounds.right.toFloat(), bounds.bottom.toFloat(),
+                BASE, PANEL, Shader.TileMode.CLAMP,
+            )
+        }
+
+        private fun progress(time: Long, leg: Long, lead: Long): Float {
+            val cycle = (time + lead) % (2 * leg)
+            val linear = if (cycle <= leg) cycle else 2 * leg - cycle
+            return ease.getInterpolation(linear.toFloat() / leg)
+        }
+
+        private fun light(c: Canvas, shader: Shader, w: Float, h: Float, x: Float, y: Float, angle: Float, pull: LightPull? = null) {
+            val saved = c.save()
+            c.translate(w * x, h * y)
+            c.rotate(angle, w * .5f, h * .5f)
+            c.scale(w, h)
+            if (pull != null && pull.bendWeight > 0f) {
+                val stretch = minOf(.055f, (kotlin.math.abs(pull.x) + kotlin.math.abs(pull.y)) * .82f) * pull.bendWeight
+                if (stretch > 0f) {
+                    // Weight each bend to the nearer existing band around the finger.
+                    // Both bands blend through, with no new color or texture.
+                    c.translate(pull.contactX, pull.contactY)
+                    c.skew(.60f * pull.y * pull.bendWeight, -.60f * pull.x * pull.bendWeight)
+                    c.scale(1f + stretch, 1f - .55f * stretch)
+                    c.translate(-pull.contactX, -pull.contactY)
+                }
+            }
+            paint.shader = shader
+            c.drawPaint(paint)
+            c.restoreToCount(saved)
+        }
 
         override fun draw(canvas: Canvas) {
             val w = bounds.width().toFloat()
             val h = bounds.height().toFloat()
-            if (w == 0f || h == 0f) return
-            paint.shader = LinearGradient(0f, 0f, w, h, BASE, PANEL, Shader.TileMode.CLAMP)
+            paint.shader = base ?: return
             canvas.drawRect(bounds, paint)
-            canvas.save()
-            canvas.scale(w, h)
-            paint.shader = RadialGradient(
-                .92f, .21f, .72f, intArrayOf(0x8844245b.toInt(), 0x6644245b, 0x00aa61df, 0x339753d7, 0x0044245b),
-                floatArrayOf(0f, .59f, .71f, .73f, 1f), Shader.TileMode.CLAMP,
-            )
-            canvas.drawRect(0f, 0f, 1f, 1f, paint)
-            paint.shader = RadialGradient(
-                .08f, .78f, .78f, intArrayOf(0xa4302047.toInt(), 0x70302047, 0x007e42c4, 0x307e42c4, 0x00302047),
-                floatArrayOf(0f, .57f, .71f, .74f, 1f), Shader.TileMode.CLAMP,
-            )
-            canvas.drawRect(0f, 0f, 1f, 1f, paint)
-            canvas.restore()
+            val saved = canvas.save()
+            canvas.clipRect(bounds)
+            canvas.translate(bounds.left.toFloat(), bounds.top.toFloat())
+            val now = SystemClock.uptimeMillis()
+            if (start >= 0L) {
+                val time = elapsed + now - start
+                val a = progress(time, 15000L, 9000L)
+                val b = progress(time, 11000L, 4000L)
+                trailingPull.sample(now)
+                leadingPull.sample(now)
+                light(canvas, trailing, w, h, .04f - .08f * a + trailingPull.x, .03f - .07f * a + trailingPull.y, 2f - 6f * a, trailingPull)
+                light(canvas, leading, w, h, -.04f + .09f * b + leadingPull.x, -.04f + .08f * b + leadingPull.y, -4f + 7f * b, leadingPull)
+                // No animator, thread or redraw left running once hidden, unfocused or in Reduce Motion.
+                // Drawable.scheduleSelf is not a deduplicating queue; keep a single pending tick.
+                unscheduleSelf(frame)
+                scheduleSelf(frame, now + 50L)
+            } else {
+                light(canvas, trailing, w, h, 0f, 0f, 0f)
+                light(canvas, leading, w, h, 0f, 0f, 0f)
+            }
+            canvas.restoreToCount(saved)
             paint.shader = null
         }
 
