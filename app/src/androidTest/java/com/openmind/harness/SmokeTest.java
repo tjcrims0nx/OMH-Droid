@@ -766,7 +766,14 @@ public class SmokeTest {
             movingActivity = onActivity(scenario, a -> a);
             movingScenario = scenario;
             try {
+                setAndroidMotionScale(scenario, 0f);
+                untilNative(scenario, a -> VioletFieldPixelProbe.matches(
+                        tag(a, NativeChatScreen.TAG_TRANSCRIPT), false),
+                        "touch leaves the native violet field still with system motion disabled");
                 setAndroidMotionScale(scenario, 1f);
+                untilNative(scenario, a -> VioletFieldPixelProbe.matches(
+                        tag(a, NativeChatScreen.TAG_TRANSCRIPT), true),
+                        "touch changes only pixels around the contact on the native violet field");
                 typeNative(scenario, "Native streaming card");
                 tapNative(scenario, NativeChatScreen.TAG_SEND);
                 untilNative(scenario, a -> a.busy && visible(tag(a, NativeChatScreen.TAG_THINKING))
