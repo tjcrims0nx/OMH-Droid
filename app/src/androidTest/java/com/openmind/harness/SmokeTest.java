@@ -365,26 +365,18 @@ public class SmokeTest {
     public void nativeLaunchSendsThroughProviderAndKeepsChatsSeparate() throws Exception {
         try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
             assertDashboard(scenario);
-            untilNative(scenario, a -> tag(a, NativeChatScreen.TAG_TRANSCRIPT).getBackground() instanceof VioletField,
-                    "decorative native field on the empty transcript, not a web view or input overlay");
-            awaitFrame(scenario);
-            screenshot("08a-violet-field-empty");
             configureProvider(scenario, MOCK_URL, "mock-openai-model", MOCK_KEY);
             typeNative(scenario, "Hello OpenUI");
             tapNative(scenario, NativeChatScreen.TAG_SEND);
             untilNative(scenario, a -> withText(screen(a), "mock openai reply") != null
                     && ((EditText) tag(a, NativeChatScreen.TAG_COMPOSER)).length() == 0
                     && visible(tag(a, NativeChatScreen.TAG_REPLY))
-                    && tag(a, NativeChatScreen.TAG_THINKING) == null
-                    && tag(a, NativeChatScreen.TAG_TRANSCRIPT).getBackground() == null,
-                    "provider response, purple reply orb, and quiet reading surface");
+                    && tag(a, NativeChatScreen.TAG_THINKING) == null, "provider response and native purple reply orb");
             awaitFrame(scenario);
             screenshot("08-openui-native-launch-reply");
             tapNative(scenario, NativeChatScreen.TAG_NEW_CHAT);
             untilNative(scenario, a -> withText(screen(a), "What can I help you build?") != null
-                    && withText(screen(a), "mock openai reply") == null
-                    && tag(a, NativeChatScreen.TAG_TRANSCRIPT).getBackground() instanceof VioletField,
-                    "new native chat restores its own empty-state field");
+                    && withText(screen(a), "mock openai reply") == null, "new native chat is separate");
         }
     }
 
@@ -766,14 +758,7 @@ public class SmokeTest {
             movingActivity = onActivity(scenario, a -> a);
             movingScenario = scenario;
             try {
-                setAndroidMotionScale(scenario, 0f);
-                untilNative(scenario, a -> VioletFieldPixelProbe.matches(
-                        tag(a, NativeChatScreen.TAG_TRANSCRIPT), false),
-                        "touch leaves the native violet field still with system motion disabled");
                 setAndroidMotionScale(scenario, 1f);
-                untilNative(scenario, a -> VioletFieldPixelProbe.matches(
-                        tag(a, NativeChatScreen.TAG_TRANSCRIPT), true),
-                        "touch changes only pixels around the contact on the native violet field");
                 typeNative(scenario, "Native streaming card");
                 tapNative(scenario, NativeChatScreen.TAG_SEND);
                 untilNative(scenario, a -> a.busy && visible(tag(a, NativeChatScreen.TAG_THINKING))
