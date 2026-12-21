@@ -101,7 +101,11 @@ class NativeChatScreen(private val activity: Activity, private val actions: Acti
         activity.assets.open("brand/openmind-harness-mark.webp").use { BitmapFactory.decodeStream(it) }
     } catch (_: IOException) { null }
     private var scaleAllowsMotion = currentAnimationScaleAllowsMotion()
-    private val animatorScaleObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
+    private val motionHandler = Handler(Looper.getMainLooper())
+    private var stageScaleListener: AutoCloseable? = null
+    private var pendingStageScaleChecks = 0
+    private val stageScaleRecheck = Runnable { recheckLegacyStageScale() }
+    private val animatorScaleObserver = object : ContentObserver(motionHandler) {
         override fun onChange(selfChange: Boolean) { refreshMotionPreference() }
     }
     private val root: FrameLayout
@@ -242,7 +246,7 @@ class NativeChatScreen(private val activity: Activity, private val actions: Acti
             }
             override fun onVisibilityAggregated(isVisible: Boolean) {
                 super.onVisibilityAggregated(isVisible)
-                if (isVisible) syncStageMotion(this) else (background as? PurpleStage)?.motion(false)
+                if (isVisible) syncStageMotion(this) else stopStageMotion(this)
             }
             override fun onAttachedToWindow() {
                 super.onAttachedToWindow()
@@ -250,16 +254,21 @@ class NativeChatScreen(private val activity: Activity, private val actions: Acti
                     Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE),
                     false, animatorScaleObserver,
                 )
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    stageScaleListener = ProcessStageScaleListener(motionHandler) { syncStageMotion(this) }
+                }
                 refreshMotionPreference()
             }
             override fun onDetachedFromWindow() {
-                (background as? PurpleStage)?.motion(false)
+                stageScaleListener?.close()
+                stageScaleListener = null
+                stopStageMotion(this)
                 activity.contentResolver.unregisterContentObserver(animatorScaleObserver)
                 super.onDetachedFromWindow()
             }
         }.apply {
             tag = TAG_SCREEN
-            background = PurpleStage()
+            background = PurpleStage { syncStageMotion(this) }
         }
         layout = row()
         root.addView(layout, FrameLayout.LayoutParams(-1, -1))
@@ -674,11 +683,52 @@ class NativeChatScreen(private val activity: Activity, private val actions: Acti
         activity.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f,
     ) > 0f
 
+    private fun stopStageMotion(host: View) {
+        motionHandler.removeCallbacks(stageScaleRecheck)
+        pendingStageScaleChecks = 0
+        (host.background as? PurpleStage)?.motion(false)
+    }
+
     private fun syncStageMotion(host: View) {
-        (host.background as? PurpleStage)?.motion(
-            scaleAllowsMotion && ValueAnimator.areAnimatorsEnabled() && host.isAttachedToWindow &&
-                host.isShown && host.windowVisibility == View.VISIBLE && host.hasWindowFocus(),
-        )
+        motionHandler.removeCallbacks(stageScaleRecheck)
+        pendingStageScaleChecks = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) 16 else 0
+        reconcileStageMotion(host)
+    }
+
+    private fun recheckLegacyStageScale() = reconcileStageMotion(root)
+
+    private fun reconcileStageMotion(host: View) {
+        val eligible = scaleAllowsMotion && host.isAttachedToWindow && host.isShown &&
+            host.windowVisibility == View.VISIBLE && host.hasWindowFocus()
+        val processEnabled = ValueAnimator.areAnimatorsEnabled()
+        (host.background as? PurpleStage)?.motion(eligible && processEnabled)
+        if (eligible && !processEnabled && pendingStageScaleChecks > 0) {
+            // Before API 33 the process scale has no public listener. Reconcile briefly
+            // only while the declared setting is enabled and this window can show motion.
+            pendingStageScaleChecks--
+            motionHandler.postDelayed(stageScaleRecheck, 50)
+        } else pendingStageScaleChecks = 0
+    }
+
+    @android.annotation.TargetApi(33)
+    private class ProcessStageScaleListener(handler: Handler, sync: () -> Unit) : AutoCloseable {
+        private val main = handler
+        @Volatile private var closed = false
+        private val applyScale = Runnable { if (!closed) sync() }
+        private val listener = ValueAnimator.DurationScaleChangeListener {
+            if (!closed) {
+                main.removeCallbacks(applyScale)
+                main.post(applyScale)
+            }
+        }
+
+        init { ValueAnimator.registerDurationScaleChangeListener(listener) }
+
+        override fun close() {
+            closed = true
+            ValueAnimator.unregisterDurationScaleChangeListener(listener)
+            main.removeCallbacks(applyScale)
+        }
     }
 
     private fun refreshMotionPreference() {
@@ -936,7 +986,7 @@ class NativeChatScreen(private val activity: Activity, private val actions: Acti
         }
     }
 
-    private class PurpleStage : Drawable() {
+    private class PurpleStage(private val onScaleSuppressed: () -> Unit = {}) : Drawable() {
         // The original OMH Android OpenUI stage (mobile-openui/desktop/visuals.css):
         // 11s/15s alternate, starting 4s/9s into their legs. No extra lights or overlay.
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -954,7 +1004,9 @@ class NativeChatScreen(private val activity: Activity, private val actions: Acti
         private val leadingPull = LightPull()
         private var start = -1L
         private var elapsed = 0L
-        private val frame = Runnable { invalidateSelf() }
+        private val frame = Runnable {
+            if (ValueAnimator.areAnimatorsEnabled()) invalidateSelf() else onScaleSuppressed()
+        }
 
         val acceptsPull: Boolean get() = start >= 0L
 
