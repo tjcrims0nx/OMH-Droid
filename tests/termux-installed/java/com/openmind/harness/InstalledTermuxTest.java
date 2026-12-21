@@ -33,6 +33,10 @@ public class InstalledTermuxTest {
         Instrumentation instrumentation = InstrumentationRegistry.getInstrumentation();
         UiDevice d = UiDevice.getInstance(instrumentation);
         try (ActivityScenario<MainActivity> scene = ActivityScenario.launch(MainActivity.class)) {
+            assertTrue("Native workspace is ready", d.wait(Until.hasObject(By.desc("New chat")), 8000));
+            if (d.hasObject(By.desc("Navigation menu"))) {
+                d.findObject(By.desc("Navigation menu")).click();
+            }
             control(d,"Settings").click();
             control(d,"Open Termux").click();
             assertTrue(d.wait(Until.hasObject(By.text("Open Termux?")), 6000));

@@ -227,8 +227,8 @@ public class SmokeTest {
 
     private void assertDashboard(ActivityScenario<MainActivity> scenario) {
         untilNative(scenario, a -> screen(a) != null && !containsWebView(screen(a))
-                && visible(tag(a, NativeChatScreen.TAG_COMPOSER)) && visible(tag(a, NativeChatScreen.TAG_PROVIDER))
-                && visible(tag(a, NativeChatScreen.TAG_SETTINGS)) && visible(tag(a, NativeChatScreen.TAG_COMPOSER_ORB))
+                && visible(tag(a, NativeChatScreen.TAG_COMPOSER)) && visible(tag(a, NativeChatScreen.TAG_MENU))
+                && visible(tag(a, NativeChatScreen.TAG_NEW_CHAT)) && visible(tag(a, NativeChatScreen.TAG_COMPOSER_ORB))
                 && tag(a, NativeChatScreen.TAG_STARTUP).getVisibility() == View.GONE, "native Android chat ready");
     }
 
@@ -454,7 +454,8 @@ public class SmokeTest {
             View ui = screen(a);
             int threshold = Math.round(700 * a.getResources().getDisplayMetrics().density);
             return "Rotation draft".contentEquals(((EditText) tag(a, NativeChatScreen.TAG_COMPOSER)).getText())
-                    && visible(tag(a, NativeChatScreen.TAG_SETTINGS)) && visible(tag(a, NativeChatScreen.TAG_PROVIDER))
+                    && visible(tag(a, NativeChatScreen.TAG_SETTINGS)) == (ui.getWidth() >= threshold)
+                    && visible(tag(a, NativeChatScreen.TAG_PROVIDER)) == (ui.getWidth() >= threshold)
                     && visible(tag(a, NativeChatScreen.TAG_SEND)) && visible(tag(a, NativeChatScreen.TAG_COMPOSER))
                     && visible(tag(a, NativeChatScreen.TAG_MENU))
                     && visible(tag(a, NativeChatScreen.TAG_SIDEBAR)) == (ui.getWidth() >= threshold);

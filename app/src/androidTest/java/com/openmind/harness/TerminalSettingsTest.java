@@ -30,6 +30,10 @@ public final class TerminalSettingsTest {
         UiDevice device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation());
         try (ActivityScenario<MainActivity> scene = ActivityScenario.launch(MainActivity.class)) {
             for (String choice : new String[]{"Cancel", "Open"}) {
+                assertTrue("Native workspace is ready", device.wait(Until.hasObject(By.desc("New chat")), 8000));
+                if (device.hasObject(By.desc("Navigation menu"))) {
+                    device.findObject(By.desc("Navigation menu")).click();
+                }
                 button(device, "Settings").click();
                 button(device, "Open Termux").click();
                 assertTrue(device.wait(Until.hasObject(By.text("Open Termux?")), 4000));

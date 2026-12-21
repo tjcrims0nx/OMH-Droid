@@ -36,6 +36,7 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
+import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -107,11 +108,11 @@ class NativeChatScreen(private val activity: Activity, private val actions: Acti
     private val title: TextView
     private val status: TextView
     private val startup: TextView
-    private val menu: Button
+    private val menu: ImageButton
     private val picker: Button
     private val attachment: Button
     private val send: Button
-    private val newChatButton: Button
+    private val newChatButton: ImageButton
     private val draft: EditText
     private val composerOrb: ChromeOrb
     private val providerNames = ArrayList<String>()
@@ -190,11 +191,10 @@ class NativeChatScreen(private val activity: Activity, private val actions: Acti
         stage.addView(main, FrameLayout.LayoutParams(-1, -1, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
         val header = row().apply {
             gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(0xf2120e1a.toInt())
-            setPaddingRelative(dp(5), 0, dp(5), 0)
+            setPaddingRelative(dp(8), 0, dp(8), 0)
         }
         main.addView(header, LinearLayout.LayoutParams(-1, dp(56)))
-        menu = button("Menu", false) {
+        menu = iconAction("Navigation menu", newChat = false) {
             if (isWide()) {
                 sidebarOpen = !sidebarOpen
                 adaptWidth()
@@ -203,28 +203,18 @@ class NativeChatScreen(private val activity: Activity, private val actions: Acti
             contentDescription = "Navigation menu"
             tag = TAG_MENU
         }
-        header.addView(menu)
-        if (logo != null) header.addView(brand(), LinearLayout.LayoutParams(dp(28), dp(28)))
-        title = label("OMH", 15, INK).apply {
+        header.addView(menu, LinearLayout.LayoutParams(dp(48), dp(48)))
+        title = label("OpenMind Harness", 18, INK).apply {
+            gravity = Gravity.CENTER
+            setPaddingRelative(dp(4), 0, dp(4), 0)
             setTypeface(null, Typeface.BOLD)
             setSingleLine(true)
             ellipsize = TextUtils.TruncateAt.END
         }
         header.addView(title, LinearLayout.LayoutParams(0, -2, 1f))
-        picker = button("Provider", false, ::showProviders).apply {
-            setSingleLine(true)
-            ellipsize = TextUtils.TruncateAt.END
-            maxWidth = dp(154)
-            tag = TAG_PROVIDER
-        }
-        header.addView(picker, LinearLayout.LayoutParams(-2, dp(48)))
-        val settings = button("Settings", false) { fire("settings") }.apply { tag = TAG_SETTINGS }
-        header.addView(settings, LinearLayout.LayoutParams(-2, dp(48)))
-        newChatButton = button("+", false) { fire("newChat") }.apply {
-            tag = TAG_NEW_CHAT
-            contentDescription = "New chat"
-        }
-        header.addView(newChatButton, LinearLayout.LayoutParams(-2, dp(48)))
+        picker = flatAction("Model provider", ::showProviders).apply { tag = TAG_PROVIDER }
+        newChatButton = iconAction("New chat", newChat = true) { fire("newChat") }.apply { tag = TAG_NEW_CHAT }
+        header.addView(newChatButton, LinearLayout.LayoutParams(dp(48), dp(48)))
 
         scroll = ScrollView(activity).apply {
             isFillViewport = true
@@ -316,7 +306,8 @@ class NativeChatScreen(private val activity: Activity, private val actions: Acti
         if (models != null) for (i in 0 until models.length()) providerNames.add(models.optString(i))
         selected = state.optInt("selected", -1)
         val modelLabel = providerNames.getOrNull(selected) ?: "Provider"
-        if (!TextUtils.equals(picker.text, modelLabel)) picker.text = modelLabel
+        val modelMenuLabel = "Provider: $modelLabel"
+        if (!TextUtils.equals(picker.text, modelMenuLabel)) picker.text = modelMenuLabel
         picker.contentDescription = "Provider: $modelLabel"
 
         val chatIndex = state.optInt("activeChat")
@@ -552,16 +543,19 @@ class NativeChatScreen(private val activity: Activity, private val actions: Acti
         addText(intro, label("Start a conversation with your chosen AI model.", 15, MUTED).apply {
             gravity = Gravity.CENTER
         }, 6)
+        val suggestions = column()
+        intro.addView(suggestions, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(16) })
         for (prompt in listOf("Plan a project", "Review some code", "Explain a concept")) {
-            val suggestion = button("$prompt  ↗", false) {
+            val suggestion = flatAction("$prompt   ↗") {
                 draft.setText(prompt)
                 draft.setSelection(draft.length())
                 draft.requestFocus()
             }.apply {
                 contentDescription = prompt
+                setTextColor(ACCENT)
                 tag = TAG_SUGGESTION
             }
-            intro.addView(suggestion)
+            suggestions.addView(suggestion, LinearLayout.LayoutParams(-2, -2))
         }
         history.addView(intro, LinearLayout.LayoutParams(-1, -2))
     }
@@ -570,8 +564,6 @@ class NativeChatScreen(private val activity: Activity, private val actions: Acti
     private fun adaptWidth() {
         val wide = isWide()
         sidebar.visibility = if (wide && sidebarOpen) View.VISIBLE else View.GONE
-        title.text = if (wide) "OpenMind Harness" else "OMH"
-        picker.maxWidth = dp(if (measuredViewport < dp(370)) 114 else 154)
         menu.contentDescription = when {
             !wide -> "Navigation menu"
             sidebarOpen -> "Hide sidebar"
@@ -596,19 +588,33 @@ class NativeChatScreen(private val activity: Activity, private val actions: Acti
 
     private fun refreshSidebar() {
         sidebar.removeAllViews()
-        addText(sidebar, label("OpenMind Harness", 16, INK).apply { setTypeface(null, Typeface.BOLD) }, 5)
-        val newChat = button("+ New chat", true) { fire("newChat") }.apply { isEnabled = !busy }
-        addText(sidebar, newChat, 12)
-        addText(sidebar, button("Check runtime", false) { fire("runtime") }, 4)
-        addText(sidebar, button("Settings", false) { fire("settings") }, 4)
+        addText(sidebar, label("Workspace", 14, MUTED).apply {
+            setPaddingRelative(dp(12), 0, dp(8), 0)
+            markHeading(this)
+        }, 5)
+        addText(sidebar, flatAction("+ New chat") { fire("newChat") }.apply {
+            isEnabled = !busy
+            setTextColor(ACCENT)
+        }, 8)
+        addText(sidebar, picker, 0)
+        addText(sidebar, flatAction("Check runtime") { fire("runtime") }, 0)
+        addText(sidebar, flatAction("Settings") { fire("settings") }.apply { tag = TAG_SETTINGS }, 0)
         val names = threadNames()
         if (names.isEmpty()) return
-        addText(sidebar, label("Recent chats", 13, MUTED), 9)
+        addText(sidebar, label("Recent chats", 13, MUTED).apply {
+            setPaddingRelative(dp(12), 0, dp(8), 0)
+            markHeading(this)
+        }, 14)
         val recent = ScrollView(activity)
         val choices = column()
         names.forEachIndexed { index, name ->
-            val item = button(name, index == activeChat) { fire("chat", index) }.apply {
+            val item = flatAction(name) { fire("chat", index) }.apply {
                 isEnabled = !busy
+                isSelected = index == activeChat
+                if (isSelected) {
+                    setTypeface(typeface, Typeface.BOLD)
+                    setTextColor(ACCENT)
+                }
                 setSingleLine()
                 ellipsize = TextUtils.TruncateAt.END
             }
@@ -619,17 +625,17 @@ class NativeChatScreen(private val activity: Activity, private val actions: Acti
     }
 
     private fun showMenu() {
-        val choices = arrayListOf("+ New chat", "Check runtime", "Settings")
-        if (!busy) choices.addAll(threadNames())
+        val routes = mutableListOf<Pair<String, () -> Unit>>()
+        if (!busy) routes.add("+ New chat" to { if (!busy) fire("newChat") })
+        if (picker.isEnabled) routes.add(picker.text.toString() to ::showProviders)
+        routes.add("Check runtime" to { fire("runtime") })
+        routes.add("Settings" to { fire("settings") })
+        if (!busy) threadNames().forEachIndexed { index, name ->
+            routes.add(name to { if (!busy) fire("chat", index) })
+        }
         AlertDialog.Builder(activity).setTitle("Chat navigation")
-            .setItems(choices.toTypedArray()) { _, which ->
-                when {
-                    which == 0 && !busy -> fire("newChat")
-                    which == 1 -> fire("runtime")
-                    which == 2 -> fire("settings")
-                    which > 2 && !busy -> fire("chat", which - 3)
-                }
-            }.setNegativeButton("Close", null).show()
+            .setItems(routes.map { it.first }.toTypedArray()) { _, which -> routes[which].second() }
+            .setNegativeButton("Close", null).show()
     }
 
     private fun showProviders() {
@@ -665,6 +671,59 @@ class NativeChatScreen(private val activity: Activity, private val actions: Acti
         setTextColor(color)
         if (Build.VERSION.SDK_INT >= 29) breakStrategy = LineBreaker.BREAK_STRATEGY_SIMPLE
     }
+    // Transparent at rest; the bounded ripple and 48dp target remain native.
+    private fun quietRipple() = RippleDrawable(ColorStateList.valueOf(0x33d5a4ff), null,
+        GradientDrawable().apply { setColor(-1); cornerRadius = dp(12).toFloat() })
+
+    private fun flatAction(name: String, action: () -> Unit) = Button(activity).apply {
+        text = name
+        setAllCaps(false)
+        setTextColor(INK)
+        textSize = 15f
+        letterSpacing = 0f
+        gravity = Gravity.START or Gravity.CENTER_VERTICAL
+        stateListAnimator = null
+        background = quietRipple()
+        minWidth = dp(48); minimumWidth = dp(48)
+        minHeight = dp(48); minimumHeight = dp(48)
+        setPaddingRelative(dp(12), dp(6), dp(12), dp(6))
+        setOnClickListener { action() }
+    }
+
+    private fun iconAction(name: String, newChat: Boolean, action: () -> Unit) = ImageButton(activity).apply {
+        contentDescription = name
+        if (Build.VERSION.SDK_INT >= 26) tooltipText = name
+        background = quietRipple()
+        stateListAnimator = null
+        setPadding(0, 0, 0, 0)
+        scaleType = ImageView.ScaleType.CENTER
+        // Two simple, locally drawn toolbar symbols. No icon font or image dependency.
+        setImageDrawable(object : Drawable() {
+            private val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = INK; strokeWidth = 1.8f; strokeCap = Paint.Cap.ROUND
+            }
+            override fun getIntrinsicWidth() = dp(24)
+            override fun getIntrinsicHeight() = dp(24)
+            override fun draw(canvas: Canvas) {
+                val save = canvas.save()
+                canvas.translate(bounds.left.toFloat(), bounds.top.toFloat())
+                canvas.scale(bounds.width() / 24f, bounds.height() / 24f)
+                if (newChat) {
+                    canvas.drawLine(12f, 5f, 12f, 19f, ink)
+                    canvas.drawLine(5f, 12f, 19f, 12f, ink)
+                } else {
+                    canvas.drawLine(4f, 8f, 20f, 8f, ink)
+                    canvas.drawLine(4f, 16f, 15f, 16f, ink)
+                }
+                canvas.restoreToCount(save)
+            }
+            override fun setAlpha(alpha: Int) { ink.alpha = alpha; invalidateSelf() }
+            override fun setColorFilter(colorFilter: ColorFilter?) { ink.colorFilter = colorFilter; invalidateSelf() }
+            @Deprecated("Legacy Drawable format API") override fun getOpacity() = PixelFormat.TRANSLUCENT
+        })
+        setOnClickListener { action() }
+    }
+
     private fun button(name: String, primary: Boolean, action: () -> Unit) = Button(activity).apply {
         setAllCaps(false)
         text = name

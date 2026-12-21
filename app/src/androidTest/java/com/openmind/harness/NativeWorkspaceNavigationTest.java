@@ -129,6 +129,22 @@ public final class NativeWorkspaceNavigationTest {
             boolean wide = wideState.get();
             assertEquals("Sidebar is visible only at the wide breakpoint", wide,
                     visible(scenario, NativeChatScreen.TAG_SIDEBAR));
+            assertEquals(wide, visible(scenario, NativeChatScreen.TAG_SETTINGS));
+            assertEquals(wide, visible(scenario, NativeChatScreen.TAG_PROVIDER));
+            scenario.onActivity(a -> {
+                View root = a.getWindow().getDecorView();
+                int target = Math.round(a.getResources().getDisplayMetrics().density * 48);
+                for (String tag : new String[]{NativeChatScreen.TAG_MENU, NativeChatScreen.TAG_NEW_CHAT}) {
+                    View action = root.findViewWithTag(tag);
+                    assertTrue("Toolbar touch target must remain accessible", action.getWidth() >= target && action.getHeight() >= target);
+                    assertNotNull("Icon-only action needs an accessible name", action.getContentDescription());
+                }
+                View prompt = root.findViewWithTag(NativeChatScreen.TAG_SUGGESTION);
+                View history = root.findViewWithTag(NativeChatScreen.TAG_HISTORY);
+                assertTrue("Prompt actions wrap text, not the viewport", prompt.getWidth() < history.getWidth());
+                assertTrue("Suggestion keeps its minimum touch target", prompt.getHeight() >= target);
+            });
+            capture(wide ? "native-clean-chat-tablet" : "native-clean-chat-phone");
             tap(scenario, NativeChatScreen.TAG_MENU);
             if (wide) {
                 require(By.desc("Show sidebar"));
@@ -156,10 +172,15 @@ public final class NativeWorkspaceNavigationTest {
                     device.wait(Until.gone(By.text("Pair native chat runtime")), WAIT_MS));
             require(By.text("What can I help you build?"));
 
-            tap(scenario, NativeChatScreen.TAG_PROVIDER);
+            if (wide) {
+                tap(scenario, NativeChatScreen.TAG_PROVIDER);
+            } else {
+                tap(scenario, NativeChatScreen.TAG_MENU);
+                require(By.textStartsWith("Provider: ")).click();
+            }
             require(By.text("Model provider"));
             click("Anthropic");
-            require(By.desc("Provider: Anthropic"));
+            verifyProvider(scenario, wide);
 
             openSettings(scenario);
             capture("native-all-settings-routes");
@@ -173,7 +194,7 @@ public final class NativeWorkspaceNavigationTest {
             click("Back to chat");
             assertTrue("MCP's visible Back to chat button closes the evidence activity",
                     device.wait(Until.gone(By.text("Read-only tools. Every request needs your approval.")), WAIT_MS));
-            require(By.desc("Provider: Anthropic"));
+            verifyProvider(scenario, wide);
 
             openSettings(scenario);
             click("Open paired workspace");
@@ -192,7 +213,7 @@ public final class NativeWorkspaceNavigationTest {
             require(By.text(Pattern.compile("Check", Pattern.CASE_INSENSITIVE)));
             click("Close");
             assertTrue(visible(scenario, NativeChatScreen.TAG_COMPOSER));
-            require(By.desc("Provider: Anthropic"));
+            verifyProvider(scenario, wide);
         } finally { device.unfreezeRotation(); }
     }
 
@@ -210,8 +231,24 @@ public final class NativeWorkspaceNavigationTest {
         return null;
     }
 
+    private void verifyProvider(ActivityScenario<MainActivity> scenario, boolean wide) {
+        if (wide) {
+            require(By.desc("Provider: Anthropic"));
+        } else {
+            tap(scenario, NativeChatScreen.TAG_MENU);
+            require(By.text("Provider: Anthropic"));
+            click("Close");
+            require(By.desc("Navigation menu"));
+        }
+    }
+
     private void openSettings(ActivityScenario<MainActivity> scenario) {
-        tap(scenario, NativeChatScreen.TAG_SETTINGS);
+        if (visible(scenario, NativeChatScreen.TAG_SETTINGS)) {
+            tap(scenario, NativeChatScreen.TAG_SETTINGS);
+        } else {
+            tap(scenario, NativeChatScreen.TAG_MENU);
+            require(By.text("Settings")).click();
+        }
         for (String row : new String[]{"Provider settings", "MCP evidence", "Open paired workspace",
                 "Pair native chat runtime", "Runtime discovery"}) require(By.text(row));
     }
