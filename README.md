@@ -42,6 +42,12 @@ Build using Node 22, JDK 17, Gradle 8.11.1 and Android SDK 35: `gradle :app:asse
 
 The native app is Kotlin on the Android SDK. Its phone and tablet chat, provider and approval surfaces use platform Views; it does not swap in a WebView for chat. The optional explicitly opened remote desktop workspace remains separate. Kotlin 2.2.21, Android Gradle Plugin 8.10.1 and Gradle 8.11.1 keep the existing application ID, minimum Android version and JVM bytecode target. Java instrumented tests remain the independent regression harness, not production source.
 
+### Violet Field and workspace chrome
+
+Empty chat uses the native **Violet Field** in the transcript only: two violet lights over a near-black 20 dp dot grid, a four-second entrance, and a brief cyan glow where you touch. The normal touch still reaches the control. Starting a reply removes the field, so long conversations sit on a quiet surface. The composer has a separate focus outline; its silver orb and the violet reply orb still follow the real chat state.
+
+Reduced motion disables both the entrance and touch glint. On Android 14+, choosing higher system contrast removes the decorative field. The Kotlin rendering is original to Harness; it includes no third-party 23rd registry source, remote assets, or new runtime dependency.
+
 ### Operator terminal on Android phones and tablets
 
 **Settings → Open Termux → Open** switches to the installed Termux app in the same Android profile. Return to OpenMind from Recents. Only Termux packages signed with a pinned F-Droid or Google Play certificate can be opened this way. If your install has a different signer, open it manually; do not uninstall it just for this feature. The [upstream certificate list](https://github.com/termux/termux-app/blob/v0.118.3/termux-shared/src/main/java/com/termux/shared/termux/TermuxConstants.java) identifies the signers. No commands, files, chat history, credentials or permission grants are forwarded, and OpenMind does not read the terminal output. This is a user-operated **external terminal**, not a shell tool for chat or MCP. Runtime pairing remains a separate explicit action below.

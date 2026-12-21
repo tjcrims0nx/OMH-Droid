@@ -2,21 +2,18 @@ package com.openmind.harness
 
 import android.animation.ValueAnimator
 import android.app.Activity
+import android.app.UiModeManager
 import android.app.AlertDialog
 import android.content.res.ColorStateList
 import android.database.ContentObserver
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
-import android.graphics.ColorFilter
-import android.graphics.LinearGradient
 import android.graphics.Paint
-import android.graphics.PixelFormat
 import android.graphics.RadialGradient
 import android.graphics.Shader
 import android.graphics.SweepGradient
 import android.graphics.Typeface
-import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.graphics.text.LineBreaker
@@ -31,6 +28,7 @@ import android.text.InputType
 import android.text.TextUtils
 import android.text.TextWatcher
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.widget.Button
 import android.widget.EditText
@@ -73,6 +71,7 @@ class NativeChatScreen(private val activity: Activity, private val actions: Acti
         const val TAG_ATTACHMENT = "omh.native.attachment"
         const val TAG_SUGGESTION = "omh.native.suggestion"
         const val TAG_STARTUP = "omh.native.startup"
+        const val TAG_TRANSCRIPT = "omh.native.transcript"
         const val TAG_HISTORY = "omh.native.history"
 
         @JvmStatic fun workspaceWidth(stageWidth: Int, cap: Int) = minOf(stageWidth, cap)
@@ -103,6 +102,10 @@ class NativeChatScreen(private val activity: Activity, private val actions: Acti
     private val sidebar: LinearLayout
     private val history: LinearLayout
     private val attachments: LinearLayout
+    private var emptyTranscript = false
+    private var increasedContrast = false
+    private var stopContrastWatch: (() -> Unit)? = null
+    private val violetField = VioletField(activity.resources.displayMetrics.density)
     private val scroll: ScrollView
     private val title: TextView
     private val status: TextView
@@ -152,14 +155,22 @@ class NativeChatScreen(private val activity: Activity, private val actions: Acti
                     false, animatorScaleObserver,
                 )
                 refreshMotionPreference()
+                if (Build.VERSION.SDK_INT >= 34) stopContrastWatch = watchSystemContrast()
+            }
+            override fun onWindowVisibilityChanged(visibility: Int) {
+                super.onWindowVisibilityChanged(visibility)
+                if (ready && visibility != View.VISIBLE) violetField.settle()
             }
             override fun onDetachedFromWindow() {
+                violetField.settle()
+                stopContrastWatch?.invoke()
+                stopContrastWatch = null
                 activity.contentResolver.unregisterContentObserver(animatorScaleObserver)
                 super.onDetachedFromWindow()
             }
         }.apply {
             tag = TAG_SCREEN
-            background = PurpleStage()
+            setBackgroundColor(BASE)
         }
         layout = row()
         root.addView(layout, FrameLayout.LayoutParams(-1, -1))
@@ -226,7 +237,17 @@ class NativeChatScreen(private val activity: Activity, private val actions: Acti
         }
         header.addView(newChatButton, LinearLayout.LayoutParams(-2, dp(48)))
 
-        scroll = ScrollView(activity).apply {
+        scroll = object : ScrollView(activity) {
+            override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+                if (ev.actionMasked == MotionEvent.ACTION_DOWN && background === violetField &&
+                    scaleAllowsMotion && ValueAnimator.areAnimatorsEnabled()) {
+                    violetField.glintAt(ev.x, ev.y)
+                }
+                // Observe a down event; delivery, scroll capture and cancellation stay with Android.
+                return super.dispatchTouchEvent(ev)
+            }
+        }.apply {
+            tag = TAG_TRANSCRIPT
             isFillViewport = true
             clipToPadding = false
         }
@@ -244,7 +265,8 @@ class NativeChatScreen(private val activity: Activity, private val actions: Acti
         main.addView(status, LinearLayout.LayoutParams(-1, -2))
 
         val composer = column().apply {
-            background = surface(PANEL, EDGE, 16)
+            // A low-opacity silver edge frames the composer without competing with text.
+            background = surface(PANEL, WorkspaceChrome.COMPOSER_EDGE, 16)
             setPaddingRelative(dp(6), dp(3), dp(6), dp(3))
         }
         main.addView(composer, LinearLayout.LayoutParams(-1, -2).apply {
@@ -273,6 +295,9 @@ class NativeChatScreen(private val activity: Activity, private val actions: Acti
             minHeight = dp(48)
             filters = arrayOf(InputFilter.LengthFilter(10000))
             setPaddingRelative(dp(6), dp(10), dp(4), dp(10))
+        }
+        draft.setOnFocusChangeListener { _, focused ->
+            composer.background = surface(PANEL, if (focused) WorkspaceChrome.FOCUS_EDGE else WorkspaceChrome.COMPOSER_EDGE, 16)
         }
         composeRow.addView(draft, LinearLayout.LayoutParams(0, -2, 1f))
         attachment = button("+", false) { fire("pickAttachment") }.apply {
@@ -323,6 +348,8 @@ class NativeChatScreen(private val activity: Activity, private val actions: Acti
         val phase = state.optString("phase", if (busy) "waiting" else "idle")
         val nextPartial = state.optString("partial", "")
         val next = state.optJSONArray("messages") ?: JSONArray()
+        emptyTranscript = !busy && next.length() == 0
+        refreshField()
         val messages = next.toString()
         val differentChat = chatIndex != activeChat
         val changed = differentChat || lastMessages != messages
@@ -579,12 +606,36 @@ class NativeChatScreen(private val activity: Activity, private val actions: Acti
         }
     }
 
+    private fun refreshField() {
+        val target = if (emptyTranscript && !increasedContrast) violetField else null
+        if (scroll.background === target) return
+        violetField.settle()
+        scroll.background = target
+        if (target != null && scaleAllowsMotion && scroll.isShown &&
+            scroll.windowVisibility == View.VISIBLE && ValueAnimator.areAnimatorsEnabled()) {
+            violetField.enter()
+        }
+    }
+
+    @android.annotation.TargetApi(34)
+    private fun watchSystemContrast(): () -> Unit {
+        val manager = activity.getSystemService(UiModeManager::class.java) ?: return {}
+        val listener = UiModeManager.ContrastChangeListener { contrast ->
+            increasedContrast = contrast > 0f
+            refreshField()
+        }
+        manager.addContrastChangeListener(activity.mainExecutor, listener)
+        listener.onContrastChanged(manager.contrast)
+        return { manager.removeContrastChangeListener(listener) }
+    }
+
     private fun currentAnimationScaleAllowsMotion() = Settings.Global.getFloat(
         activity.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f,
     ) > 0f
 
     private fun refreshMotionPreference() {
         scaleAllowsMotion = currentAnimationScaleAllowsMotion()
+        if (!scaleAllowsMotion) violetField.settle()
         composerOrb.invalidate()
         latestOrb?.invalidate()
         pending?.orb?.invalidate()
@@ -761,7 +812,7 @@ class NativeChatScreen(private val activity: Activity, private val actions: Acti
             paint.shader = null
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = 1f
-            paint.color = if (purple) 0x99dc8cff.toInt() else 0x88b4bccb.toInt()
+            paint.color = if (purple) WorkspaceChrome.REPLY_RIM else WorkspaceChrome.SILVER_RIM
             canvas.drawCircle(x, y, r, paint)
             paint.style = Paint.Style.FILL
             lastDrawWasAnimated = animate
@@ -770,33 +821,4 @@ class NativeChatScreen(private val activity: Activity, private val actions: Acti
         }
     }
 
-    private class PurpleStage : Drawable() {
-        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-
-        override fun draw(canvas: Canvas) {
-            val w = bounds.width().toFloat()
-            val h = bounds.height().toFloat()
-            if (w == 0f || h == 0f) return
-            paint.shader = LinearGradient(0f, 0f, w, h, BASE, PANEL, Shader.TileMode.CLAMP)
-            canvas.drawRect(bounds, paint)
-            canvas.save()
-            canvas.scale(w, h)
-            paint.shader = RadialGradient(
-                .92f, .21f, .72f, intArrayOf(0x8844245b.toInt(), 0x6644245b, 0x00aa61df, 0x339753d7, 0x0044245b),
-                floatArrayOf(0f, .59f, .71f, .73f, 1f), Shader.TileMode.CLAMP,
-            )
-            canvas.drawRect(0f, 0f, 1f, 1f, paint)
-            paint.shader = RadialGradient(
-                .08f, .78f, .78f, intArrayOf(0xa4302047.toInt(), 0x70302047, 0x007e42c4, 0x307e42c4, 0x00302047),
-                floatArrayOf(0f, .57f, .71f, .74f, 1f), Shader.TileMode.CLAMP,
-            )
-            canvas.drawRect(0f, 0f, 1f, 1f, paint)
-            canvas.restore()
-            paint.shader = null
-        }
-
-        override fun setAlpha(alpha: Int) { paint.alpha = alpha }
-        override fun setColorFilter(colorFilter: ColorFilter?) { paint.colorFilter = colorFilter }
-        @Deprecated("Legacy Drawable format API") override fun getOpacity() = PixelFormat.OPAQUE
-    }
 }
