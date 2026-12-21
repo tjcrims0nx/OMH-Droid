@@ -68,6 +68,10 @@ jobs:
           emulator-options: -no-window -gpu software -feature -Vulkan -no-snapshot -noaudio -no-boot-anim
           emulator-boot-timeout: 750
           disable-linux-hw-accel: false
+          pre-emulator-launch-script: >-
+            sudo setfacl -m "u:$(id -un):rw" /dev/kvm &&
+            test -r /dev/kvm && test -w /dev/kvm &&
+            "$ANDROID_HOME/emulator/emulator" -accel-check
           script: bash tests/side-by-side/ci.sh exercise tablet
       - name: Require both device receipts from the same private build
         run: bash tests/side-by-side/ci.sh verify
