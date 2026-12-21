@@ -3,6 +3,12 @@ plugins {
     id 'org.jetbrains.kotlin.android'
 }
 
+def enableSideBySidePreview = providers.gradleProperty('omhSideBySidePreview').orNull == 'true'
+def testSideBySidePreview = providers.gradleProperty('omhSideBySidePreviewInstrumentation').orNull == 'true'
+if (testSideBySidePreview && !enableSideBySidePreview) {
+    throw new GradleException('Preview instrumentation requires the explicit side-by-side build flag.')
+}
+
 android {
     namespace 'com.openmind.harness'
     compileSdk 35
@@ -10,11 +16,27 @@ android {
     buildFeatures { buildConfig = true }
     defaultConfig {
         applicationId 'com.openmind.harness'
+        manifestPlaceholders = [omhLauncherLabel: 'OpenMind Harness']
         minSdk 26
         targetSdk 35
         versionCode 2
         versionName '0.1.0-beta.1-rc.1'
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
+    }
+    if (enableSideBySidePreview) {
+        buildTypes {
+            preview {
+                initWith release
+                applicationIdSuffix '.preview'
+                manifestPlaceholders = [omhLauncherLabel: 'OpenMind Harness Beta']
+                debuggable false
+                signingConfig = null
+                matchingFallbacks = ['release']
+            }
+        }
+    }
+    if (testSideBySidePreview) {
+        testBuildType 'preview'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_1_8

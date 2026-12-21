@@ -1,0 +1,85 @@
+name: Android side-by-side emulator proof
+on:
+  push:
+    branches: [test/android-side-by-side-preview-20261221]
+    paths:
+      - '.github/workflows/android-side-by-side.yml'
+      - 'app/**'
+      - 'tests/side-by-side/**'
+      - 'tests/exact-apk/install-termux-fixture.sh'
+      - 'tests/exact-apk/verify-instrumentation.py'
+      - 'tests/termux-installed/java/com/openmind/harness/InstalledTermuxTest.java'
+
+permissions:
+  contents: read
+
+jobs:
+  coexistence:
+    if: ${{ github.repository == 'tjcrims0nx/OMH-Droid' && github.event.repository.private == false && github.ref == 'refs/heads/test/android-side-by-side-preview-20261221' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
+        with:
+          gradle-version: '8.11.1'
+          cache-disabled: true
+      - name: Install pinned Android build tools and grant temporary KVM access
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-35' 'build-tools;35.0.0'
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
+      - name: Build and privately sign one ephemeral preview pair
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 -B tests/side-by-side/test_verify.py
+          bash tests/side-by-side/ci.sh prepare
+      - name: Exact stable plus preview on clean phone
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 34
+          target: default
+          arch: x86_64
+          profile: pixel_6
+          avd-name: omh-preview-phone
+          force-avd-creation: true
+          emulator-options: -no-window -gpu software -feature -Vulkan -no-snapshot -noaudio -no-boot-anim
+          emulator-boot-timeout: 750
+          disable-linux-hw-accel: false
+          script: bash tests/side-by-side/ci.sh exercise phone
+      - name: Same exact stable plus preview on clean tablet
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 34
+          target: default
+          arch: x86_64
+          profile: pixel_tablet
+          avd-name: omh-preview-tablet
+          force-avd-creation: true
+          emulator-options: -no-window -gpu software -feature -Vulkan -no-snapshot -noaudio -no-boot-anim
+          emulator-boot-timeout: 750
+          disable-linux-hw-accel: false
+          script: bash tests/side-by-side/ci.sh exercise tablet
+      - name: Require both device receipts from the same private build
+        run: bash tests/side-by-side/ci.sh verify
+      - name: Upload sanitized JSON receipts only
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: omh-android-side-by-side-proof
+          path: |
+            ${{ runner.temp }}/omh-side-by-side-ci/report-phone.json
+            ${{ runner.temp }}/omh-side-by-side-ci/report-tablet.json
+          if-no-files-found: error
+          retention-days: 5
+      - name: Remove private APKs from the hosted runner
+        if: always()
+        run: bash tests/side-by-side/ci.sh cleanup
