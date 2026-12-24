@@ -1,0 +1,260 @@
+name: Android exact test APK acceptance
+on:
+  push:
+    branches: [test/android-native-chat, test/mobile-ui-polish-20261221]
+    paths:
+      - '.github/workflows/android-exact-artifact.yml'
+      - 'tests/exact-apk/**'
+      - 'tests/retained-upgrade/**'
+      - 'app/build.gradle'
+      - 'tests/termux-installed/java/com/openmind/harness/InstalledTermuxTest.java'
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/checkout@v4
+        with:
+          repository: tjcrims0nx/openmind-harness
+          ref: 0f6648944df1a5fb267ed5e16f4042b4bf66d1d9
+          path: harness-wire
+          persist-credentials: false
+      - name: Install Android SDK packages
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Verify native chat through the pinned companion and Harness
+        run: |
+          curl -fsSL --retry 3 https://raw.githubusercontent.com/tjcrims0nx/omh-iOS/5cbcf8dea95ec9e94dc8bfcceec21c5c91f3132f/clean-ios/companion/https.mjs -o "$RUNNER_TEMP/wire-companion.mjs"
+          curl -fsSL --retry 3 https://repo.maven.apache.org/maven2/org/json/json/20240303/json-20240303.jar -o "$RUNNER_TEMP/wire-json.jar"
+          printf '%s  %s\n' '1acf824a0e7792fe997934e2891f04c88866a57fce345cd3dd9bb785d959b43c' "$RUNNER_TEMP/wire-companion.mjs" '3cf6cd6892e32e2b4c1c39e0f52f5248a2f5b37646fdfbb79a66b46b618414ed' "$RUNNER_TEMP/wire-json.jar" | sha256sum -c
+          HARNESS_DIR="$PWD/harness-wire" COMPANION_FILE="$RUNNER_TEMP/wire-companion.mjs" ANDROID_JSON_JAR="$RUNNER_TEMP/wire-json.jar" gradle :app:verifyNativeChatWire
+      - uses: actions/checkout@v4
+        with:
+          repository: tjcrims0nx/OMH-Droid
+          ref: ee44ac3db7c7be991c05bf6e7bff2bb8b3728bfa
+          path: upgrade-baseline-source
+          persist-credentials: false
+      - name: Create one job-local disposable debug identity for both builds
+        run: |
+          set -euo pipefail
+          umask 077
+          userhome="$(mktemp -d "$RUNNER_TEMP/retained-identity.XXXXXX")"
+          keytool -genkeypair -alias androiddebugkey -keyalg RSA -keysize 3072 -validity 5 -dname 'CN=OMH Disposable Retention CI' -storetype JKS -keystore "$userhome/debug.keystore" -storepass android -keypass android
+          printf 'ANDROID_USER_HOME=%s\n' "$userhome" >> "$GITHUB_ENV"
+      - name: Build the exact old sources under that test identity
+        run: |
+          set -euo pipefail
+          test "$(git -C upgrade-baseline-source rev-parse HEAD)" = ee44ac3db7c7be991c05bf6e7bff2bb8b3728bfa
+          test -z "$(git -C upgrade-baseline-source status --porcelain)"
+          gradle --no-daemon -p upgrade-baseline-source :app:assembleDebug
+          mkdir -m 700 baseline-test
+          cp upgrade-baseline-source/app/build/outputs/apk/debug/app-debug.apk baseline-test/Baseline.apk
+      - name: Build the paired application and instrumentation APKs once
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 tests/exact-apk/verify-instrumentation-test.py
+          gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug :app:verifyNativeOpenUiHost -PomhInstalledTermux=true
+          bash tests/exact-apk/package.sh create exact-input "$GITHUB_SHA"
+          python3 tests/retained-upgrade/test_identity.py
+          python3 tests/retained-upgrade/test_provider.py
+          python3 tests/retained-upgrade/identity.py emulator baseline-test/Baseline.apk exact-input/Harness.apk > baseline-test/pair.json
+          keytool -exportcert -alias androiddebugkey -keystore "$ANDROID_USER_HOME/debug.keystore" -storepass android | sha256sum | cut -d' ' -f1 > baseline-test/ephemeral-public-cert.sha256
+          cmp baseline-test/ephemeral-public-cert.sha256 exact-input/signer-sha256.txt
+          curl --fail --silent --show-error --location --retry 2 'https://github.com/tjcrims0nx/OMH-Droid/releases/download/v0.1.0-alpha.1/OMH-Droid-v0.1.0-alpha.1.apk' -o baseline-test/Published.apk
+          echo 'ef21868aca92429c4e7e7ddf9e58704cd56f3702b9d7f8155feb0a0531e9f5ef  baseline-test/Published.apk' | sha256sum --strict -c -
+          python3 tests/retained-upgrade/identity.py reject-published baseline-test/Published.apk exact-input/Harness.apk > baseline-test/published.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-retained-baseline-pair-proof
+          if-no-files-found: error
+          path: baseline-test/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-exact-apk-pair
+          if-no-files-found: error
+          path: exact-input/
+
+  device:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - device: phone
+            emulator: pixel_6
+          - device: tablet
+            emulator: pixel_tablet
+    name: Exact APK (${{ matrix.device }})
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-exact-apk-pair
+          path: exact-input
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/checkout@v4
+        with:
+          repository: tjcrims0nx/openmind-harness
+          ref: e0d30121ed18990a298a0f39a805000e1c959155
+          path: harness
+          persist-credentials: false
+      - name: Prepare KVM and Android build tools
+        run: |
+          command -v tesseract || (sudo apt-get update && sudo apt-get install -y tesseract-ocr)
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'build-tools;35.0.0'
+      - name: Build the unchanged Android dashboard test fixture
+        working-directory: harness/frontend-next
+        run: npm install --no-audit --no-fund && npm run build
+      - name: Verify the exact prebuilt APKs on the emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          OMH_PROFILE: ${{ matrix.device }}
+        with:
+          emulator-options: -no-window -gpu software -feature -Vulkan -no-snapshot -noaudio -no-boot-anim
+          disable-linux-hw-accel: false
+          api-level: 34
+          target: default
+          arch: x86_64
+          profile: ${{ matrix.emulator }}
+          emulator-boot-timeout: 1200
+          script: bash tests/exact-apk/emulator.sh exact-input exact-evidence "$OMH_PROFILE"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-exact-${{ matrix.device }}-evidence
+          if-no-files-found: error
+          path: exact-evidence/
+
+  upgrade:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {device: phone, emulator: pixel_6, mode: emulator, baseline: Baseline, receipt: pair}
+          - {device: tablet, emulator: pixel_tablet, mode: emulator, baseline: Baseline, receipt: pair}
+          - {device: phone, emulator: pixel_6, mode: reject-published, baseline: Published, receipt: published}
+          - {device: tablet, emulator: pixel_tablet, mode: reject-published, baseline: Published, receipt: published}
+    name: Retained upgrade (${{ matrix.device }}, ${{ matrix.mode }})
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with: {name: android-exact-apk-pair, path: exact-input}
+      - uses: actions/download-artifact@v4
+        with: {name: android-retained-baseline-pair-proof, path: baseline-test}
+      - name: Verify prebuilt inputs and prepare KVM
+        env:
+          BASELINE: ${{ matrix.baseline }}
+          RECEIPT: ${{ matrix.receipt }}
+          MODE: ${{ matrix.mode }}
+        run: |
+          set -euo pipefail
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'build-tools;35.0.0'
+          bash tests/exact-apk/package.sh check exact-input "$GITHUB_SHA"
+          cmp "baseline-test/$RECEIPT.json" <(python3 tests/retained-upgrade/identity.py "$MODE" "baseline-test/$BASELINE.apk" exact-input/Harness.apk)
+      - uses: reactivecircus/android-emulator-runner@v2
+        env:
+          PROFILE: ${{ matrix.device }}
+          BASELINE: ${{ matrix.baseline }}
+          MODE: ${{ matrix.mode }}
+        with:
+          emulator-options: -no-window -gpu software -feature -Vulkan -no-snapshot -noaudio -no-boot-anim
+          disable-linux-hw-accel: false
+          api-level: 34
+          target: default
+          arch: x86_64
+          profile: ${{ matrix.emulator }}
+          emulator-boot-timeout: 1200
+          script: python3 tests/retained-upgrade/retained_install.py "baseline-test/$BASELINE.apk" exact-input/Harness.apk "$PROFILE" retained-evidence "$MODE"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-retained-upgrade-${{ matrix.device }}-${{ matrix.mode }}
+          if-no-files-found: error
+          path: retained-evidence/
+
+  exact-gate:
+    needs: [build, device, upgrade]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-exact-apk-pair
+          path: exact-input
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-exact-phone-evidence
+          path: phone
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-exact-tablet-evidence
+          path: tablet
+      - uses: actions/download-artifact@v4
+        with: {name: android-retained-baseline-pair-proof, path: baseline-test}
+      - uses: actions/download-artifact@v4
+        with: {name: android-retained-upgrade-phone-emulator, path: retained-phone}
+      - uses: actions/download-artifact@v4
+        with: {name: android-retained-upgrade-tablet-emulator, path: retained-tablet}
+      - uses: actions/download-artifact@v4
+        with: {name: android-retained-upgrade-phone-reject-published, path: rejected-phone}
+      - uses: actions/download-artifact@v4
+        with: {name: android-retained-upgrade-tablet-reject-published, path: rejected-tablet}
+      - name: Check retained-install receipts for the same APKs on both device classes
+        run: |
+          python3 tests/retained-upgrade/receipts.py baseline-test/pair.json baseline-test/Baseline.apk exact-input/Harness.apk retained-phone retained-tablet
+          python3 tests/retained-upgrade/receipts.py baseline-test/published.json baseline-test/Published.apk exact-input/Harness.apk rejected-phone rejected-tablet
+      - name: Require both devices to attest the identical build-job APKs
+        run: |
+          set -euo pipefail
+          test "$(cat exact-input/git-head.txt)" = "$GITHUB_SHA"
+          (cd exact-input && sha256sum --strict -c SHA256SUMS)
+          for profile in phone tablet; do
+            test "$(cat "$profile/profile.txt")" = "$profile"
+            test -s "$profile/status.txt"
+            for name in git-head.txt signer-sha256.txt SHA256SUMS; do
+              cmp "exact-input/$name" "$profile/$name"
+            done
+            for phase in before-ordinary after-ordinary after-termux; do
+              cmp exact-input/SHA256SUMS "$profile/$phase.SHA256SUMS"
+            done
+            python3 tests/exact-apk/verify-instrumentation.py ordinary "$profile/ordinary/instrumentation.txt" "$profile/ordinary/TEST-gate.xml"
+            python3 tests/exact-apk/verify-instrumentation.py termux "$profile/termux/instrumentation.txt" "$profile/termux/TEST-gate.xml"
+          done
+          printf '%s\n' 'Same build-job APKs, phone 35+1, tablet 35+1, no replacement, failures, or skips.' >> "$GITHUB_STEP_SUMMARY"

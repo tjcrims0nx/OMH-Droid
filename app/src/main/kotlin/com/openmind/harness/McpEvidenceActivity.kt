@@ -1,0 +1,269 @@
+package com.openmind.harness
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.os.Bundle
+import android.text.InputType
+import android.view.WindowManager
+import android.widget.Button
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import java.io.IOException
+import java.net.URI
+import java.net.URL
+import java.util.concurrent.Executors
+import org.json.JSONObject
+
+/** Native, operator-only evidence panel. Not connected to chat or the WebView tool bridge. */
+class McpEvidenceActivity : Activity() {
+    private class Tool(val id: String, val title: String, vararg val arguments: String)
+
+    companion object {
+        private val TOOLS = listOf(
+            Tool("omjb_status", "Bridge status"),
+            Tool("omjb_list_runs", "List runs", "limit"),
+            Tool("omjb_run_summary", "Run summary", "run_id"),
+            Tool("omjb_pending_reviews", "Pending reviews", "run_id"),
+            Tool("omjb_compare_runs", "Compare runs", "baseline_id", "candidate_id"),
+        )
+        private const val RESULT_LIMIT = 12_000
+    }
+
+    private val worker = Executors.newSingleThreadExecutor()
+
+    // Only same-process debug instrumentation supplies this factory before connecting.
+    fun interface ClientFactory { fun create(url: URL): McpDiscoveryClient }
+    @JvmField var fixtureClient: ClientFactory? = null
+    @JvmField var dialog: AlertDialog? = null
+    @Volatile private var client: McpDiscoveryClient? = null
+    private lateinit var endpoint: EditText
+    private lateinit var connectButton: Button
+    private lateinit var disconnectButton: Button
+    private lateinit var tools: LinearLayout
+    private lateinit var status: TextView
+    private lateinit var result: TextView
+    private var busy = false
+
+    public override fun onCreate(state: Bundle?) {
+        super.onCreate(state)
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        val scroll = ScrollView(this)
+        val form = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            val pad = Math.round(16 * resources.displayMetrics.density)
+            setPadding(pad, pad, pad, pad)
+        }
+        scroll.addView(form)
+        setContentView(scroll)
+        button(form, "Back to chat", ::finish)
+        label(form, "MCP evidence").apply {
+            textSize = 24f
+            setTextColor(0xffcb9bff.toInt())
+        }
+        label(form, "Read-only tools. Every request needs your approval.")
+        endpoint = EditText(this).apply {
+            setSingleLine(true)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            hint = "MCP HTTPS endpoint"
+        }
+        form.addView(endpoint)
+        connectButton = button(form, "Connect", ::connect)
+        disconnectButton = button(form, "Disconnect") {
+            disconnect()
+            status.text = "Disconnected."
+        }
+        status = label(form, "")
+        tools = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        form.addView(tools)
+        result = label(form, "").apply { setTextIsSelectable(true) }
+        controls()
+    }
+
+    private fun label(parent: LinearLayout, words: String) = TextView(this).apply {
+        text = words
+        parent.addView(this)
+    }
+
+    private fun button(parent: LinearLayout, words: String, action: () -> Unit) = Button(this).apply {
+        text = words
+        filterTouchesWhenObscured = true
+        setOnClickListener { action() }
+        parent.addView(this)
+    }
+
+    private fun controls() {
+        endpoint.isEnabled = client == null
+        connectButton.isEnabled = client == null
+        disconnectButton.isEnabled = client != null
+        for (i in 0 until tools.childCount) tools.getChildAt(i).isEnabled = !busy
+    }
+
+    private fun connect() {
+        if (client != null) return
+        val url: URL
+        val next: McpDiscoveryClient
+        try {
+            val uri = URI(endpoint.text.toString().trim { it <= ' ' })
+            if (!"https".equals(uri.scheme, ignoreCase = true) || uri.host == null
+                || uri.port == 0 || uri.port > 65_535
+                || uri.rawUserInfo != null || uri.rawQuery != null || uri.rawFragment != null
+                || uri.toString().length > 512
+            ) throw IllegalArgumentException()
+            url = uri.toURL()
+            val factory = if (BuildConfig.DEBUG) fixtureClient else null
+            next = factory?.create(url) ?: McpDiscoveryClient(url)
+        } catch (_: Exception) {
+            endpoint.error = "Enter an HTTPS endpoint without credentials, a query or a fragment."
+            return
+        }
+        client = next
+        busy = true
+        controls()
+        status.text = "Discovering evidence tools…"
+        worker.execute {
+            try {
+                next.discover()
+                val names = next.discoveredEvidenceTools()
+                runOnUiThread {
+                    if (client !== next) return@runOnUiThread
+                    for (tool in TOOLS) if (tool.id in names) button(tools, tool.title) { arguments(next, url, tool) }
+                    busy = false
+                    controls()
+                    status.text = if (names.isEmpty()) "No supported evidence tools. Disconnect to try another endpoint."
+                        else "Connected. Choose a read-only tool."
+                }
+            } catch (_: Exception) {
+                runOnUiThread {
+                    if (client !== next) return@runOnUiThread
+                    disconnect()
+                    status.text = "Could not discover tools. Check the endpoint and its HTTPS certificate."
+                }
+            }
+        }
+    }
+
+    private fun arguments(current: McpDiscoveryClient, url: URL, tool: Tool) {
+        if (client !== current || busy) return
+        if (tool.arguments.isEmpty()) {
+            approve(current, url, tool.id, JSONObject())
+            return
+        }
+        val fields = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val inputs = tool.arguments.map { key ->
+            EditText(this).apply {
+                inputType = InputType.TYPE_CLASS_NUMBER
+                hint = if (key == "limit") "Limit (optional, 1–50)" else key
+                fields.addView(this)
+            }
+        }
+        val prompt = AlertDialog.Builder(this).setTitle(tool.title).setView(fields)
+            .setNegativeButton("Cancel", null).setPositiveButton("Review", null).create()
+        dialog = prompt
+        prompt.setOnShowListener {
+            prompt.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val values = JSONObject()
+                try {
+                    for (i in inputs.indices) {
+                        val key = tool.arguments[i]
+                        val value = inputs[i].text.toString().trim { it <= ' ' }
+                        if (key == "limit" && value.isEmpty()) continue
+                        val number = java.lang.Long.parseLong(value)
+                        val max = if (key == "limit") 50L else 100_000_000L
+                        if (number !in 1L..max) throw IllegalArgumentException()
+                        values.put(key, number)
+                    }
+                } catch (_: Exception) {
+                    prompt.setTitle("Enter valid numbers")
+                    return@setOnClickListener
+                }
+                prompt.dismiss()
+                approve(current, url, tool.id, values)
+            }
+        }
+        checkNotNull(prompt.window).addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        prompt.show()
+    }
+
+    private fun approve(current: McpDiscoveryClient, url: URL, name: String, values: JSONObject) {
+        if (client !== current || busy) return
+        val destination = url.toExternalForm()
+        val arguments = values.toString()
+        val prompt = AlertDialog.Builder(this).setTitle("Approve one read-only MCP call?")
+            .setMessage("Endpoint: $destination\nTool: $name\nArguments: $arguments")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Approve once") { _, _ -> runTool(current, destination, name, values, arguments) }
+            .create()
+        dialog = prompt
+        checkNotNull(prompt.window).addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        prompt.show()
+        prompt.getButton(AlertDialog.BUTTON_POSITIVE).filterTouchesWhenObscured = true
+    }
+
+    private fun runTool(current: McpDiscoveryClient, url: String, name: String, values: JSONObject, arguments: String) {
+        if (client !== current || busy) return
+        busy = true
+        result.text = ""
+        status.text = "Running approved tool…"
+        controls()
+        worker.execute {
+            if (client !== current) return@execute
+            try {
+                val reply = current.callEvidenceTool(name, values) { target, tool, args ->
+                    client === current && url == target.toExternalForm() && name == tool && arguments == args
+                }
+                val content = reply.getJSONArray("content")
+                val text = StringBuilder()
+                for (i in 0 until content.length()) {
+                    if (text.length >= RESULT_LIMIT) break
+                    val entry = content.optJSONObject(i) ?: continue
+                    if (entry.optString("type") != "text") continue
+                    val line = entry.optString("text")
+                    val remaining = RESULT_LIMIT - text.length
+                    text.append(line, 0, minOf(remaining, line.length)).append('\n')
+                    if (line.length >= remaining) text.append("[Output truncated]")
+                }
+                runOnUiThread {
+                    if (client !== current) return@runOnUiThread
+                    busy = false
+                    controls()
+                    status.text = "Tool completed."
+                    result.text = if (text.isEmpty()) "No text result." else text.toString()
+                }
+            } catch (_: Exception) {
+                runOnUiThread {
+                    if (client !== current) return@runOnUiThread
+                    disconnect()
+                    status.text = "Tool failed. Reconnect to try again; no call was retried."
+                }
+            }
+        }
+    }
+
+    private fun disconnect() {
+        dialog?.dismiss()
+        dialog = null
+        val previous = client
+        client = null
+        busy = false
+        tools.removeAllViews()
+        result.text = ""
+        controls()
+        if (previous != null) worker.execute {
+            try { previous.close() }
+            catch (_: IOException) { /* Locally invalidated. */ }
+        }
+    }
+
+    override fun onStop() {
+        disconnect()
+        status.text = "Disconnected."
+        super.onStop()
+    }
+
+    override fun onDestroy() {
+        worker.shutdown()
+        super.onDestroy()
+    }
+}

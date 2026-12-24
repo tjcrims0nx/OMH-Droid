@@ -1,0 +1,3 @@
+# Desktop visual source
+
+Pinned [openmind-harness](https://github.com/tjcrims0nx/openmind-harness/tree/0f6648944df1a5fb267ed5e16f4042b4bf66d1d9). `ComposerOrb.tsx`, `orb/`, and `app-icon.webp` are unmodified copies of the desktop component, renderer, and official brand asset. `visuals.css` copies the native palette, stage lighting, keyframes and orb rules from `frontend-next/src/{styles,native-design}.css`. Android-only sizing lives in `../style.css`. Vite bundles these locally; nothing is fetched from desktop at runtime. Notices are included in the APK under assets/notices. The orb shader retains the original MIT notice.
