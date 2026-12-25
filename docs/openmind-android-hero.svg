@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 360" role="img" aria-labelledby="title desc">
+<title id="title">OpenMind Harness for Android</title><desc id="desc">Deep navy cyberpunk banner with violet and cyan accents, a luminous Android-inspired device outline, and native Kotlin development status.</desc>
+<defs>
+  <linearGradient id="bg" x1="0" x2="1" y1="0" y2="1"><stop stop-color="#071326"/><stop offset=".58" stop-color="#11102b"/><stop offset="1" stop-color="#21123b"/></linearGradient>
+  <linearGradient id="accent" x1="0" x2="1"><stop stop-color="#49ddff"/><stop offset=".48" stop-color="#9f7dff"/><stop offset="1" stop-color="#f17cea"/></linearGradient>
+  <radialGradient id="glow"><stop stop-color="#9f7dff" stop-opacity=".23"/><stop offset="1" stop-color="#9f7dff" stop-opacity="0"/></radialGradient>
+  <pattern id="grid" width="42" height="42" patternUnits="userSpaceOnUse"><path d="M42 0H0V42" fill="none" stroke="#7d8dcd" stroke-opacity=".12"/></pattern>
+  <clipPath id="round"><rect width="1200" height="360" rx="24"/></clipPath>
+</defs>
+<g clip-path="url(#round)">
+  <rect width="1200" height="360" fill="url(#bg)"/>
+  <rect width="1200" height="360" fill="url(#grid)"/>
+  <ellipse cx="1000" cy="140" rx="350" ry="245" fill="url(#glow)"/>
+  <path d="M0 278H1200M0 308H1200M0 336H1200M100 360L570 262M300 360L600 262M500 360L630 262M700 360L660 262M900 360L690 262M1100 360L720 262" fill="none" stroke="#7364b2" stroke-opacity=".15"/>
+  <rect x="38" y="35" width="6" height="246" rx="3" fill="url(#accent)"/>
+  <text x="64" y="66" font-family="ui-monospace,SFMono-Regular,monospace" font-size="14" letter-spacing="4" fill="#73d9ff">OPENMIND / MOBILE</text>
+  <text x="60" y="135" font-family="system-ui,sans-serif" font-size="48" font-weight="730" fill="#f4f4fd">Harness for Android</text>
+  <text x="64" y="174" font-family="system-ui,sans-serif" font-size="22" fill="#c7c3e8">Native Kotlin · phone &amp; tablet</text>
+  <rect x="64" y="200" width="665" height="1" fill="url(#accent)" opacity=".65"/>
+  <g font-family="ui-monospace,SFMono-Regular,monospace" font-size="12" letter-spacing=".45">
+    <rect x="64" y="224" width="170" height="34" rx="8" fill="#141b33" stroke="#54d5f2" stroke-opacity=".7"/>
+    <text x="80" y="246" fill="#8ae8ff">KOTLIN 2.2.21</text>
+    <rect x="246" y="224" width="128" height="34" rx="8" fill="#1c1836" stroke="#a18cff" stroke-opacity=".8"/>
+    <text x="262" y="246" fill="#c2b4ff">SDK 35</text>
+    <rect x="386" y="224" width="170" height="34" rx="8" fill="#172c2a" stroke="#72e2b5" stroke-opacity=".8"/>
+    <text x="402" y="246" fill="#9df4c8">72/72 CI CHECKS</text>
+  </g>
+  <text x="64" y="315" font-family="ui-monospace,SFMono-Regular,monospace" font-size="12" letter-spacing="2" fill="#a49ac9">DEVELOPMENT CANDIDATE · DEBUG VERIFIED</text>
+  <g transform="translate(922 42)">
+    <rect x="-5" y="-5" width="182" height="234" rx="30" fill="#0b1021" stroke="#7867d5" stroke-opacity=".35" stroke-width="2"/>
+    <rect width="172" height="224" rx="26" fill="#11152a" stroke="url(#accent)" stroke-width="2.5"/>
+    <rect x="15" y="18" width="142" height="188" rx="17" fill="#090e1e" stroke="#6c6198" stroke-opacity=".36"/>
+    <path d="M64 38h44" stroke="#96a1c8" stroke-width="3" stroke-linecap="round"/>
+    <rect x="30" y="62" width="112" height="42" rx="13" fill="#252046" stroke="#a88cff" stroke-opacity=".7"/>
+    <path d="M44 76h68M44 88h43" stroke="#b9aaff" stroke-width="3" stroke-linecap="round" opacity=".87"/>
+    <rect x="50" y="114" width="92" height="34" rx="12" fill="#142e3a" stroke="#52d5ef" stroke-opacity=".7"/>
+    <path d="M63 128h60M63 139h30" stroke="#80e7fa" stroke-width="3" stroke-linecap="round" opacity=".8"/>
+    <rect x="30" y="169" width="112" height="24" rx="12" fill="#1d2040" stroke="#7a82c0" stroke-opacity=".6"/>
+    <circle cx="128" cy="181" r="6" fill="#c19bff"/>
+    <path d="M68 214h36" stroke="#a79bdc" stroke-width="2" stroke-linecap="round"/>
+  </g>
+  <g fill="#60dfff"><circle cx="865" cy="109" r="3"/><circle cx="1136" cy="202" r="3"/><circle cx="893" cy="288" r="2.7"/></g>
+  <path d="M865 109h35m236 93h-31M893 288l28-25" stroke="#60dfff" stroke-opacity=".5" fill="none"/>
+  <rect x="1" y="1" width="1198" height="358" rx="23" fill="none" stroke="url(#accent)" stroke-opacity=".7" stroke-width="2"/>
+</g></svg>
