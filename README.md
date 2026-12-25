@@ -1,8 +1,22 @@
-# OpenMind Harness Android — native client prototype
+# OpenMind Harness for Android
+
+Native Android chat client · Android 8.0+ · OpenMind ecosystem
 
 Native Android client for the OpenMind Harness. Kotlin + Jetpack Compose interface is in progress on `feature/native-openui-compose`; the current release build uses Java Views. No WebView. Android 8+; HTTPS OpenAI-compatible and Anthropic chat, optional provider setup, independent encrypted API keys via Android Keystore, persistent local chat history. History itself is not encrypted.
 
 **This is a client prototype, not the complete local OMH runtime:** no local agent execution, terminal, MCP, sandbox or OAuth yet.
+
+## Development status
+
+The current public Alpha release and the Kotlin development candidate are separate builds. The Kotlin candidate is being reviewed, and is not a registered-certificate-signed or publishable Beta release.
+
+| Build | Status | Evidence |
+| --- | --- | --- |
+| Public Alpha 1 | Existing debug-signed pre-release | Published release below |
+| Kotlin development candidate | Debug build, build/lint and phone/tablet emulator acceptance verified | [CI run 50877438599](https://github.com/tjcrims0nx/OMH-Droid/actions/runs/50877438599), commit `87707ef` |
+| Release Beta | Not published | Release signing and acceptance of the exact release candidate remain outstanding |
+
+The development CI run reported 35/35 app checks on each emulator profile and 1/1 additional integration check on each, for 72/72 total with no skipped applicable checks. This evidence covers the tested development build, not a new release-signed APK. The Kotlin candidate targets Android SDK 35 and maintains Android 8/API 26 as its minimum.
 
 ## Downloads
 
@@ -34,6 +48,6 @@ This build is **debug-signed only** — it is not a production release and is no
 
 Build using JDK 17, Gradle 8.9 and Android SDK 35: `gradle :app:assembleDebug :app:lintDebug`. The Android APK workflow (`.github/workflows/android.yml`) runs compile + lint, then phone and tablet emulator smoke tests against a local mock provider server. Download the APK artifact after CI passes. Debug-signed only; not a production release.
 
-## What's next
+## Beta acceptance criteria
 
-The native OpenUI interface (Kotlin + Jetpack Compose, Material 3, black/neon-purple OMH theme, animated purple wave, floating composer, collapsible sidebar, provider/model selector, settings for providers, connectors and plugins) is being built in a separate branch (`feature/native-openui-compose`) from the verified `ee44ac3` commit. That branch will not be merged or released until its own phone and tablet emulator tests pass and its screenshots are approved. The verified v0.1.0-alpha.1 APK stays available throughout that work.
+Before updating the public release, finish release-certificate verification, installation and acceptance of the exact candidate on both Android phone and tablet emulator profiles, and review its screenshots and build provenance. A debug build and a release-signed build must not be represented as interchangeable. The existing Alpha remains available while the development candidate is evaluated.
