@@ -1,39 +1,91 @@
-# OpenMind Harness Android — native client prototype
+<div align="center">
 
-Native Android client for the OpenMind Harness. Kotlin + Jetpack Compose interface is in progress on `feature/native-openui-compose`; the current release build uses Java Views. No WebView. Android 8+; HTTPS OpenAI-compatible and Anthropic chat, optional provider setup, independent encrypted API keys via Android Keystore, persistent local chat history. History itself is not encrypted.
+<img src="./docs/openmind-android-hero.svg" alt="OpenMind Harness for Android — native Kotlin development candidate" width="100%" />
 
-**This is a client prototype, not the complete local OMH runtime:** no local agent execution, terminal, MCP, sandbox or OAuth yet.
+<br />
 
-## Downloads
+**A native Android experience for the OpenMind ecosystem.**
 
-**Latest pre-release: [v0.1.0-alpha.1](https://github.com/tjcrims0nx/OMH-Droid/releases/tag/v0.1.0-alpha.1)** — the first CI-verified build.
+[Development](#-kotlin-native-development) · [Verified testing](#-verification) · [Downloads](#-downloads) · [Beta status](#-beta-release-status)
 
-- `OMH-Droid-v0.1.0-alpha.1.apk` (17,330 bytes)
+</div>
+
+---
+
+## ✨ Kotlin-native development
+
+OpenMind Harness for Android (OMH-Droid) is a native, chat-first Android client designed for phones and tablets.
+
+The active development candidate is written in **Kotlin**, uses native Android views, and contains no authored Java production sources. It adapts its layout to compact phones and larger tablet displays.
+
+<table>
+<tr><th>Platform</th><th>Runtime stack</th><th>Device targets</th></tr>
+<tr>
+<td>Native Android<br><strong>Kotlin 2.2.21</strong></td>
+<td>AGP 8.10.1<br>Gradle 8.11.1<br>JDK 17</td>
+<td>Phone + tablet<br>Android 8.0+ (API 26)<br>Target SDK 35</td>
+</tr>
+</table>
+
+> **Development candidate:** the Kotlin rewrite is in the [development branch](https://github.com/tjcrims0nx/OMH-Droid/tree/test/mobile-ui-polish-20261221). The published legacy Alpha is a separate build.
+
+## 🧪 Verification
+
+<div align="center">
+
+| Test lane | Result |
+| :--- | :---: |
+| Build & lint | ✅ Passed |
+| Phone emulator · app checks | **35 / 35** |
+| Phone emulator · additional integration | **1 / 1** |
+| Tablet emulator · app checks | **35 / 35** |
+| Tablet emulator · additional integration | **1 / 1** |
+| **Total verified test executions** | **72 / 72** |
+
+</div>
+
+[View the verified CI run and screenshot artifacts →](https://github.com/tjcrims0nx/OMH-Droid/actions/runs/50877438599)
+
+- Verified development commit: `87707ef7f3f32feabcc32d76967c0620af71fe76`
+- No skipped applicable checks in the recorded emulator suite.
+- These results cover the tested debug development candidate, not a new release-signed APK.
+
+## 📦 Downloads
+
+| Distribution | Availability |
+| :--- | :--- |
+| **Kotlin development candidate** | Debug build verified in CI; not a release-signed Beta |
+| **Legacy Alpha** | [v0.1.0-alpha.1](https://github.com/tjcrims0nx/OMH-Droid/releases/tag/v0.1.0-alpha.1) |
+| **Release Beta** | Not published |
+
+<details>
+<summary>Legacy Alpha build details</summary>
+
+The existing public Alpha is preserved while the Kotlin candidate is evaluated.
+
+- Asset: `OMH-Droid-v0.1.0-alpha.1.apk` (17,330 bytes)
 - SHA-256: `ef21868aca92429c4e7e7ddf9e58704cd56f3702b9d7f8155feb0a0531e9f5ef`
-- Genuine phone and tablet emulator screenshots from the verified CI run are attached to the release.
+- [Historical CI run](https://github.com/tjcrims0nx/OMH-Droid/actions/runs/46107549676): build, phone and tablet jobs passed; 5/5 smoke tests passed on each emulator profile.
+- Debug-signed pre-release; not a production Google Play release.
 
-## Installation
+</details>
 
-1. Download `OMH-Droid-v0.1.0-alpha.1.apk` to your Android phone or tablet (Android 8.0 / API 26 or later).
-2. On your device, allow installing apps from unknown sources for the app you download with (e.g. your browser or file manager): **Settings → Apps → [your browser/file manager] → Install unknown apps → Allow**.
-3. Open the downloaded APK and tap **Install**.
-4. Open **OpenMind Harness**. Tap **Settings** to enter your provider's HTTPS base URL, model ID, and API key. The key is stored encrypted in the Android Keystore.
-5. Type a message in the composer and send it.
+## 🛡️ Beta release status
 
-This build is **debug-signed only** — it is not a production release and is not on Google Play. Sideload only.
+> **HOLD — not yet published.**
 
-## Verified test results
+- [x] Kotlin development build and lint
+- [x] Development phone and tablet emulator acceptance
+- [ ] Verify intended release signing certificate
+- [ ] Install and test the exact signed release candidate on both emulator profiles
+- [ ] Review final screenshots and release provenance
 
-- **CI run:** 46107549676 — **3/3 green** (build, phone, tablet) on commit `ee44ac3`
-- **Phone emulator (Pixel 6, API 34):** 5/5 smoke tests pass, 0 failures
-- **Tablet emulator (Pixel Tablet, API 34):** 5/5 smoke tests pass, 0 failures
-- Tests: dashboard + composer, OpenAI mock reply, Anthropic mock reply, credential persistence + conversation recovery, screen rotation
-- The mock provider server received real app traffic on both devices (OpenAI and Anthropic endpoints)
+A debug-signed build and a registered-certificate-signed release are distinct artifacts. The public release remains unchanged until the exact Beta candidate is verified.
 
-## Building from source
+---
 
-Build using JDK 17, Gradle 8.9 and Android SDK 35: `gradle :app:assembleDebug :app:lintDebug`. The Android APK workflow (`.github/workflows/android.yml`) runs compile + lint, then phone and tablet emulator smoke tests against a local mock provider server. Download the APK artifact after CI passes. Debug-signed only; not a production release.
+<div align="center">
 
-## What's next
+**OpenMind ecosystem** · [Project showcase](https://openmind-ecosystem.vercel.app) · [GitHub profile](https://github.com/tjcrims0nx)
 
-The native OpenUI interface (Kotlin + Jetpack Compose, Material 3, black/neon-purple OMH theme, animated purple wave, floating composer, collapsible sidebar, provider/model selector, settings for providers, connectors and plugins) is being built in a separate branch (`feature/native-openui-compose`) from the verified `ee44ac3` commit. That branch will not be merged or released until its own phone and tablet emulator tests pass and its screenshots are approved. The verified v0.1.0-alpha.1 APK stays available throughout that work.
+</div>
