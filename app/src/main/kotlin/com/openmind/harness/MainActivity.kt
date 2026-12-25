@@ -629,8 +629,16 @@ class MainActivity : Activity() {
                         partial = synchronized(text) { text.toString() }
                         phase = "failed"
                         val error = failure.message
-                        status = if (failure is IOException && error != null && PUBLIC_ERRORS.matches(error)) error
-                            else "Request failed. Check the HTTPS address, model and credentials."
+                        status = when {
+                            failure is IOException && error == "Access denied (HTTP 401)." ->
+                                if (runtime) "Runtime authentication failed (HTTP 401). Check your runtime access token in Settings."
+                                else "Provider authentication failed (HTTP 401). In Settings, check the HTTPS base URL and replace your API key."
+                            failure is IOException && error == "Access denied (HTTP 403)." ->
+                                if (runtime) "Runtime access denied (HTTP 403). Check your runtime access permissions."
+                                else "Provider access denied (HTTP 403). Check your API key permissions and model access in Settings."
+                            failure is IOException && error != null && PUBLIC_ERRORS.matches(error) -> error
+                            else -> "Request failed. Check the HTTPS address, model and credentials."
+                        }
                         retainIncomplete()
                         publish(false)
                     }

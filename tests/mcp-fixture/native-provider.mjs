@@ -1,5 +1,5 @@
 // Bound only by the CI TLS server on loopback; never used by the production app.
-const counts = { calls: 0, redirect: 0, unexpected: 0 };
+const counts = { calls: 0, redirect: 0, unexpected: 0, unauthorized: 0 };
 const authorized = 'Bearer android-native-provider-fixture-key-not-a-credential';
 const endpoint = '/native-provider/v1/chat/completions';
 const redirect = '/native-provider/redirect/chat/completions';
@@ -14,6 +14,12 @@ export async function tryNativeProviderFixture(req, res) {
   if (!req.url.startsWith('/native-provider/')) return false;
   if (req.method === 'GET' && req.url === '/native-provider/stats') {
     json(res, 200, counts);
+    return true;
+  }
+  if (req.method === 'POST' && req.url === endpoint &&
+      req.headers.authorization === 'Bearer android-native-provider-rejected-fixture-key') {
+    counts.unauthorized++;
+    json(res, 401, { error: 'invalid fixture credential' });
     return true;
   }
   if (req.method !== 'POST' || ![endpoint, redirect].includes(req.url) || req.headers.authorization !== authorized) {

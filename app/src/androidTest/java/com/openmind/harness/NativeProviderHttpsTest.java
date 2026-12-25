@@ -38,6 +38,7 @@ public class NativeProviderHttpsTest {
     private static final String BASE = ORIGIN + "/native-provider/v1";
     private static final String MODEL = "android-https-fixture";
     private static final String KEY = "android-native-provider-fixture-key-not-a-credential";
+    private static final String REJECTED_KEY = "android-native-provider-rejected-fixture-key";
     private static final String INITIAL = "Native HTTPS initial authenticated reply";
     private static final String RELAUNCH = "Native HTTPS after launch";
 
@@ -159,6 +160,21 @@ public class NativeProviderHttpsTest {
                 // Scope only trust of the ephemeral local CA to this instrumentation process.
                 // Keep the stock hostname verifier and restore the regular TLS factory in finally.
                 HttpsURLConnection.setDefaultSSLSocketFactory(pinned);
+                form(scenario,BASE,REJECTED_KEY,BASE,true);
+                nativeSend(scenario,"Native HTTPS rejected credential",false);
+                scenario.onActivity(a -> {
+                    java.util.ArrayList<View> notices = new java.util.ArrayList<>();
+                    a.getWindow().getDecorView().findViewsWithText(notices,
+                        "Provider authentication failed (HTTP 401). In Settings, check the HTTPS base URL and replace your API key.",
+                        View.FIND_VIEWS_WITH_TEXT);
+                    assertTrue("Visible, actionable authentication error", notices.stream().anyMatch(v ->
+                        v.isShown() && v instanceof android.widget.TextView &&
+                        ((android.widget.TextView)v).getText().toString().equals(
+                            "Provider authentication failed (HTTP 401). In Settings, check the HTTPS base URL and replace your API key.")));
+                });
+                assertEquals(baseline.getInt("unauthorized")+1,stats(pinned).getInt("unauthorized"));
+                form(scenario,BASE,KEY,BASE,true);
+                ciphertext=activity(scenario,a -> a.prefs.getString("openaikey",""));
                 nativeSend(scenario,INITIAL,true);
                 form(scenario,ORIGIN+"/native-provider/redirect",null,BASE,false);
                 assertEquals("Changing the destination requires keys to be re-entered",BASE,
@@ -178,6 +194,7 @@ public class NativeProviderHttpsTest {
             }
             JSONObject after=stats(pinned);
             assertEquals(baseline.getInt("calls")+2,after.getInt("calls"));
+            assertEquals(baseline.getInt("unauthorized")+1,after.getInt("unauthorized"));
             assertEquals(baseline.getInt("redirect")+1,after.getInt("redirect"));
             assertEquals("Bearer did not reach the redirect target, a mismatched certificate, or any unexpected path",
                     baseline.getInt("unexpected"),after.getInt("unexpected"));
