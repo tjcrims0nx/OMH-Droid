@@ -3,6 +3,8 @@ package com.openmind.harness
 import android.animation.ValueAnimator
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.res.ColorStateList
 import android.database.ContentObserver
 import android.graphics.Bitmap
@@ -25,6 +27,7 @@ import android.graphics.text.LineBreaker
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PersistableBundle
 import android.os.SystemClock
 import android.provider.Settings
 import android.text.Editable
@@ -68,6 +71,7 @@ class NativeChatScreen(private val activity: Activity, private val actions: Acti
         const val TAG_COMPOSER_ORB = "omh.native.composer-orb"
         const val TAG_THINKING = "omh.native.thinking"
         const val TAG_REPLY = "omh.native.reply"
+        const val TAG_COPY_REPLY = "omh.native.copy-reply"
         const val TAG_PENDING = "omh.native.pending"
         const val TAG_OPENUI = "omh.native.openui"
         const val TAG_SIDEBAR = "omh.native.sidebar"
@@ -543,7 +547,42 @@ class NativeChatScreen(private val activity: Activity, private val actions: Acti
                 addText(card, label(content, 15, INK).apply { setTextIsSelectable(true) }, 5)
             } else addCard(card, blocks)
             if (incomplete) addText(card, label("Incomplete reply", 12, MUTED), 4)
+            if (!incomplete && content.isNotBlank()) {
+                card.addView(copyReplyButton(content), LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(2) })
+            }
             addText(history, card, 8)
+        }
+    }
+
+    private fun copyReplyButton(content: String): Button = flatAction("Copy") { }.apply {
+        tag = TAG_COPY_REPLY
+        contentDescription = "Copy reply"
+        val reset = Runnable {
+            text = "Copy"
+            contentDescription = "Copy reply"
+        }
+        setOnClickListener {
+            // Only the reply itself, never provider settings or attachment metadata.
+            val copied = try {
+                val clipboard = activity.getSystemService(ClipboardManager::class.java)
+                if (clipboard == null) false else {
+                    val clip = ClipData.newPlainText("OpenMind reply", content)
+                    // Prevent Android's clipboard overlay from previewing potentially private chat.
+                    clip.description.extras = PersistableBundle().apply {
+                        putBoolean("android.content.extra.IS_SENSITIVE", true)
+                    }
+                    clipboard.setPrimaryClip(clip)
+                    true
+                }
+            } catch (_: RuntimeException) {
+                false
+            }
+            val feedback = if (copied) "Copied" else "Copy failed"
+            text = feedback
+            contentDescription = "$feedback. Copy reply"
+            announceForAccessibility(feedback)
+            removeCallbacks(reset)
+            postDelayed(reset, 2000L)
         }
     }
 

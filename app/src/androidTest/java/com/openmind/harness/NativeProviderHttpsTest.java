@@ -1,11 +1,16 @@
 package com.openmind.harness;
 
 import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipDescription;
+import android.content.ClipboardManager;
 import android.os.SystemClock;
 import android.util.Base64;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.Button;
 import android.widget.EditText;
+import android.widget.TextView;
 
 import androidx.test.core.app.ActivityScenario;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
@@ -38,8 +43,10 @@ public class NativeProviderHttpsTest {
     private static final String BASE = ORIGIN + "/native-provider/v1";
     private static final String MODEL = "android-https-fixture";
     private static final String KEY = "android-native-provider-fixture-key-not-a-credential";
+    private static final String REJECTED_KEY = "android-native-provider-rejected-fixture-key";
     private static final String INITIAL = "Native HTTPS initial authenticated reply";
     private static final String RELAUNCH = "Native HTTPS after launch";
+    private static final String COPY_SENTINEL = "CI clipboard unchanged before explicit Copy";
 
     private SSLSocketFactory fixture() throws Exception {
         String encoded = InstrumentationRegistry.getArguments().getString("mcpFixtureCa");
@@ -124,6 +131,78 @@ public class NativeProviderHttpsTest {
                 activity(scenario,a -> a.history.toString().contains("Verified native TLS: "+text)));
     }
 
+    private static ClipboardManager clipboard(MainActivity a) {
+        ClipboardManager manager = a.getSystemService(ClipboardManager.class);
+        assertNotNull(manager);
+        return manager;
+    }
+
+    private static void seedClipboard(ActivityScenario<MainActivity> scenario) {
+        // This test runs on a disposable CI emulator. Never read a preexisting clipboard.
+        until(scenario, MainActivity::hasWindowFocus);
+        scenario.onActivity(a -> clipboard(a).setPrimaryClip(ClipData.newPlainText("CI", COPY_SENTINEL)));
+    }
+
+    private static void assertClipboardText(ClipData clip, String expected) {
+        assertNotNull("Clipboard must contain the synthetic test text", clip);
+        assertEquals("Only the response text is copied", 1, clip.getItemCount());
+        CharSequence actual = clip.getItemAt(0).getText();
+        assertNotNull(actual);
+        assertTrue("Clipboard must equal the exact expected text", expected.contentEquals(actual));
+        assertNull(clip.getItemAt(0).getUri());
+        assertNull(clip.getItemAt(0).getIntent());
+    }
+
+    private static Button replyCopyFor(View view, String expected) {
+        if (view instanceof Button && NativeChatScreen.TAG_COPY_REPLY.equals(view.getTag())) {
+            // Find the copy action belonging to this response, not an older response in the same history.
+            ViewGroup card = (ViewGroup) view.getParent();
+            for (int i = 0; i < card.getChildCount(); i++) {
+                View child = card.getChildAt(i);
+                if (child != view && child instanceof TextView && expected.contentEquals(((TextView) child).getText())) {
+                    return (Button) view;
+                }
+            }
+        }
+        Button match = null;
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                Button candidate = replyCopyFor(group.getChildAt(i), expected);
+                if (candidate != null) {
+                    assertNull("One Copy action per exact fixture response", match);
+                    match = candidate;
+                }
+            }
+        }
+        return match;
+    }
+
+    private static void copyReply(ActivityScenario<MainActivity> scenario, String prompt) {
+        until(scenario, MainActivity::hasWindowFocus);
+        scenario.onActivity(a -> {
+            ClipboardManager manager = clipboard(a);
+            try {
+                assertClipboardText(manager.getPrimaryClip(), COPY_SENTINEL);
+                String expected = "Verified native TLS: " + prompt;
+                Button copy = replyCopyFor(a.getWindow().getDecorView(), expected);
+                assertNotNull("Each completed assistant response must have a native Copy footer", copy);
+                assertTrue(copy.isShown() && copy.isEnabled());
+                assertEquals("Copy reply", copy.getContentDescription());
+                assertTrue("Exercise the actual footer action", copy.performClick());
+                assertEquals("Copied", copy.getText().toString());
+                ClipData result = manager.getPrimaryClip();
+                assertClipboardText(result, expected);
+                assertTrue(result.getDescription().hasMimeType(ClipDescription.MIMETYPE_TEXT_PLAIN));
+                assertEquals("OpenMind reply", result.getDescription().getLabel());
+                assertNotNull(result.getDescription().getExtras());
+                assertTrue(result.getDescription().getExtras().getBoolean("android.content.extra.IS_SENSITIVE"));
+            } finally {
+                manager.setPrimaryClip(ClipData.newPlainText("CI", COPY_SENTINEL));
+            }
+        });
+    }
+
     private JSONObject stats(SSLSocketFactory pinned) throws Exception {
         HttpsURLConnection c = (HttpsURLConnection)new URL(ORIGIN+"/native-provider/stats").openConnection();
         c.setSSLSocketFactory(pinned);
@@ -159,7 +238,26 @@ public class NativeProviderHttpsTest {
                 // Scope only trust of the ephemeral local CA to this instrumentation process.
                 // Keep the stock hostname verifier and restore the regular TLS factory in finally.
                 HttpsURLConnection.setDefaultSSLSocketFactory(pinned);
+                form(scenario,BASE,REJECTED_KEY,BASE,true);
+                nativeSend(scenario,"Native HTTPS rejected credential",false);
+                scenario.onActivity(a -> {
+                    java.util.ArrayList<View> notices = new java.util.ArrayList<>();
+                    a.getWindow().getDecorView().findViewsWithText(notices,
+                        "Provider authentication failed (HTTP 401). In Settings, check the HTTPS base URL and replace your API key.",
+                        View.FIND_VIEWS_WITH_TEXT);
+                    assertTrue("Visible, actionable authentication error", notices.stream().anyMatch(v ->
+                        v.isShown() && v instanceof android.widget.TextView &&
+                        ((android.widget.TextView)v).getText().toString().equals(
+                            "Provider authentication failed (HTTP 401). In Settings, check the HTTPS base URL and replace your API key.")));
+                });
+                assertEquals(baseline.getInt("unauthorized")+1,stats(pinned).getInt("unauthorized"));
+                assertTrue("Failed requests and user messages must not expose a reply Copy action",
+                        activity(scenario,a -> a.getWindow().getDecorView().findViewWithTag(NativeChatScreen.TAG_COPY_REPLY)==null));
+                form(scenario,BASE,KEY,BASE,true);
+                ciphertext=activity(scenario,a -> a.prefs.getString("openaikey",""));
+                seedClipboard(scenario);
                 nativeSend(scenario,INITIAL,true);
+                copyReply(scenario,INITIAL);
                 form(scenario,ORIGIN+"/native-provider/redirect",null,BASE,false);
                 assertEquals("Changing the destination requires keys to be re-entered",BASE,
                              activity(scenario,a -> a.prefs.getString("openaiurl","")));
@@ -169,7 +267,9 @@ public class NativeProviderHttpsTest {
                 until(scenario,a -> a.getWindow().getDecorView().findViewWithTag(NativeChatScreen.TAG_SEND)!=null);
                 assertEquals(ciphertext,activity(scenario,a -> a.prefs.getString("openaikey","")));
                 assertEquals(BASE,activity(scenario,a -> a.prefs.getString("openaiurl","")));
+                seedClipboard(scenario);
                 nativeSend(scenario,RELAUNCH,true);
+                copyReply(scenario,RELAUNCH);
                 form(scenario,"https://localhost:18443/native-provider/v1",KEY,BASE,true);
                 nativeSend(scenario,"Native HTTPS wrong certificate hostname",false);
                 form(scenario,ORIGIN+"/native-provider/redirect",KEY,
@@ -178,6 +278,7 @@ public class NativeProviderHttpsTest {
             }
             JSONObject after=stats(pinned);
             assertEquals(baseline.getInt("calls")+2,after.getInt("calls"));
+            assertEquals(baseline.getInt("unauthorized")+1,after.getInt("unauthorized"));
             assertEquals(baseline.getInt("redirect")+1,after.getInt("redirect"));
             assertEquals("Bearer did not reach the redirect target, a mismatched certificate, or any unexpected path",
                     baseline.getInt("unexpected"),after.getInt("unexpected"));
