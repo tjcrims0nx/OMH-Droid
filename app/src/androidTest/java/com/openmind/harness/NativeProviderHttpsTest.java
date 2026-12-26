@@ -91,6 +91,11 @@ public class NativeProviderHttpsTest {
 
     private static void form(ActivityScenario<MainActivity> scenario, String address, String key,
                              String savedAddress, boolean shouldSave) {
+        form(scenario, address, key, savedAddress, shouldSave, MODEL);
+    }
+
+    private static void form(ActivityScenario<MainActivity> scenario, String address, String key,
+                             String savedAddress, boolean shouldSave, String selectedModel) {
         scenario.onActivity(a -> {
             AlertDialog dialog = a.configure(); // Same actual form invoked by Settings.
             assertNotNull(dialog);
@@ -104,7 +109,7 @@ public class NativeProviderHttpsTest {
             assertEquals("Saved secrets must not refill the native field", 0, secret.getText().length());
             if (savedAddress != null) assertEquals(savedAddress, endpoint.getText().toString());
             endpoint.setText(address);
-            model.setText(MODEL);
+            model.setText(selectedModel);
             if (key != null) secret.setText(key);
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
             assertEquals("Provider form acceptance", shouldSave, !dialog.isShowing());
@@ -113,6 +118,167 @@ public class NativeProviderHttpsTest {
                 dialog.dismiss();
             }
         });
+    }
+
+    private static boolean visibleExact(View root, String value) {
+        java.util.ArrayList<View> found = new java.util.ArrayList<>();
+        root.findViewsWithText(found, value, View.FIND_VIEWS_WITH_TEXT);
+        return found.stream().anyMatch(v -> v.isShown() && v instanceof TextView &&
+                value.contentEquals(((TextView)v).getText()));
+    }
+
+    // No provider network calls: use the real UI to configure distinct dummy keys on fresh CI state.
+    private static void verifyNamedPresets(ActivityScenario<MainActivity> scenario) {
+        String[][] expected = {
+            {"OpenAI", "openai", "https://api.openai.com/v1"},
+            {"Anthropic", "anthropic", "https://api.anthropic.com/v1"},
+            {"Gemini", "gemini", "https://generativelanguage.googleapis.com/v1beta/openai"},
+            {"DeepSeek", "deepseek", "https://api.deepseek.com"},
+            {"Groq", "groq", "https://api.groq.com/openai/v1"},
+            {"Together", "together", "https://api.together.ai/v1"},
+            {"OpenRouter", "openrouter", "https://openrouter.ai/api/v1"},
+            {"GLM / Z.AI", "glm", "https://api.z.ai/api/paas/v4"},
+            {"Kimi / Moonshot", "kimi", "https://api.moonshot.ai/v1"},
+            {"Qwen", "qwen", "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"},
+        };
+        java.util.List<PersonalProvider> providers = PersonalProviders.INSTANCE.getAll();
+        {
+            assertEquals(expected.length + 2, providers.size());
+            assertEquals("OpenAI-compatible", providers.get(0).getLabel());
+            assertEquals("Anthropic-compatible", providers.get(1).getLabel());
+            assertEquals("openai", providers.get(0).getPrefix());
+            assertEquals("anthropic", providers.get(1).getPrefix());
+            java.util.Set<String> ids = new java.util.HashSet<>(), scopes = new java.util.HashSet<>();
+            for (PersonalProvider p : providers) {
+                assertTrue("Duplicate provider id", ids.add(p.getId()));
+                assertTrue("Duplicate credential scope", scopes.add(p.getPrefix()));
+            }
+        }
+        for (String[] row : expected) {
+            scenario.onActivity(a -> {
+                int index = -1;
+                for (int i = 2; i < providers.size(); i++) if (row[1].equals(providers.get(i).getId())) index = i;
+                assertTrue("Missing preset: "+row[0], index >= 2);
+                PersonalProvider profile = providers.get(index);
+                assertEquals(row[0], profile.getLabel());
+                assertEquals(row[2], profile.getFixedBase());
+                assertEquals("anthropic".equals(row[1]), profile.getAnthropic());
+                assertEquals(row[0]+" returned HTTP 404. In Settings, check that the model ID is available to your API key.",
+                        profile.notFoundMessage());
+                assertEquals("", profile.configuredBase(""));
+                assertEquals("", profile.configuredBase("https://elsewhere.invalid/v1"));
+                assertEquals(row[2], profile.configuredBase(row[2]));
+                try {
+                    String expectedPost = row[2] + (profile.getAnthropic() ? "/messages" : "/chat/completions");
+                    assertEquals(expectedPost, NativeChatTransport.personalEndpoint(row[2],profile.getAnthropic(),false).toString());
+                    assertEquals(expectedPost, NativeChatTransport.personalEndpoint(expectedPost,profile.getAnthropic(),false).toString());
+                } catch (Exception e) { throw new AssertionError("Unexpected URL construction error",e); }
+                a.selectProvider(index);
+                String prefix = "preset-"+row[1]+"-";
+                assertEquals(prefix,a.prefix());
+                AlertDialog dialog = a.configure(); assertNotNull(dialog);
+                View decor = dialog.getWindow().getDecorView();
+                assertNull("Named endpoint is not editable", field(decor,"HTTPS base URL"));
+                assertTrue("Exact named destination must be visible",visibleExact(decor,row[2]));
+                EditText model = field(decor,"Model ID"), secret = field(decor,"API key");
+                assertNotNull(model); assertNotNull(secret); assertEquals(0,secret.length());
+                assertTrue("Key must be password-masked",secret.getTransformationMethod() instanceof android.text.method.PasswordTransformationMethod);
+                assertFalse("Never save key field in instance state",secret.isSaveEnabled());
+                String id="ci-"+row[1], key="synthetic-not-a-credential-"+row[1];
+                model.setText(id);
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+                assertTrue("First save cannot borrow any other provider's key",dialog.isShowing());
+                assertFalse(a.prefs.contains(prefix+"key"));
+                secret.setText(key); dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+                assertFalse("Saved "+row[0], dialog.isShowing());
+                assertEquals(row[2], a.prefs.getString(prefix+"url",""));
+                assertEquals(id, a.prefs.getString(prefix+"model",""));
+                String stored=a.prefs.getString(prefix+"key","");
+                assertFalse(stored.isEmpty()); assertFalse(stored.contains(key));
+            });
+        }
+        for (PersonalProvider p : providers) {
+            if (p.getFixedBase()==null) continue;
+            scenario.onActivity(a -> {
+                a.selectProvider(providers.indexOf(p));
+                try { assertTrue("Wrong credential for "+p.getLabel(),("synthetic-not-a-credential-"+p.getId()).equals(a.decrypt(a.prefs.getString(p.getPrefix()+"key","")))); }
+                catch (Exception e) { throw new AssertionError("Credential could not be recovered",e); }
+                AlertDialog dialog=a.configure(); View decor=dialog.getWindow().getDecorView();
+                assertEquals("ci-"+p.getId(),field(decor,"Model ID").getText().toString());
+                assertEquals(0,field(decor,"API key (saved)").length());
+                dialog.dismiss();
+            });
+        }
+        scenario.onActivity(a -> {
+            int gemini = -1;
+            for (int i = 2; i < providers.size(); i++) if ("gemini".equals(providers.get(i).getId())) gemini = i;
+            assertTrue(gemini >= 2);
+            a.selectProvider(gemini);
+            a.configure().getButton(AlertDialog.BUTTON_NEUTRAL).performClick();
+        });
+        // AlertDialog posts its neutral action on the main Looper; don't check before it runs.
+        until(scenario,a -> !a.prefs.contains("preset-gemini-key"));
+        scenario.onActivity(a -> {
+            for (PersonalProvider p : providers) if (p.getFixedBase()!=null)
+                assertEquals("Remove isolates provider credentials",!"gemini".equals(p.getId()),a.prefs.contains(p.getPrefix()+"key"));
+            a.selectProvider(0);
+        });
+    }
+
+    private static void awaitProfile(ActivityScenario<MainActivity> scenario,String label) {
+        until(scenario,a -> {
+            View picker=a.getWindow().getDecorView().findViewWithTag(NativeChatScreen.TAG_PROVIDER);
+            return picker!=null && ("Provider: "+label).contentEquals(picker.getContentDescription()==null ?
+                    "" : picker.getContentDescription());
+        });
+    }
+
+    private static void verifySelectionMigration(ActivityScenario<MainActivity> scenario) {
+        scenario.onActivity(a -> assertTrue(a.prefs.edit().remove("selectedPersonalId")
+                .remove("selectedRuntimeId").putInt("selected",1).commit()));
+        scenario.recreate();
+        awaitProfile(scenario,"Anthropic-compatible");
+        scenario.onActivity(a -> {
+            java.util.List<PersonalProvider> all=PersonalProviders.INSTANCE.getAll();
+            int index=-1;
+            for (int i=0; i<all.size(); i++) if ("gemini".equals(all.get(i).getId())) index=i;
+            assertTrue(index>=2);
+            a.selectProvider(index);
+            assertEquals("gemini",a.prefs.getString("selectedPersonalId",""));
+            assertTrue("Reorder numeric slot, stable ID must win",a.prefs.edit().putInt("selected",1).commit());
+        });
+        scenario.recreate();
+        awaitProfile(scenario,"Gemini");
+        scenario.onActivity(a -> assertTrue(a.prefs.edit().remove("selectedPersonalId")
+                .putInt("selected",0).putString("selectedRuntimeId","second")
+                .putString("pairedCatalog","[{\"id\":\"first\",\"label\":\"First fixture\"},{\"id\":\"second\",\"label\":\"Second fixture\"}]"
+                ).commit()));
+        scenario.recreate();
+        awaitProfile(scenario,"Harness · Second fixture");
+        scenario.onActivity(a -> {
+            assertNull("Paired runtime never opens personal credential form",a.configure());
+            a.selectProvider(0);
+            assertEquals("",a.prefs.getString("selectedRuntimeId",""));
+            assertTrue(a.prefs.edit().remove("pairedCatalog").commit());
+        });
+    }
+
+    // Exercise the Android serializer, TLS socket, headers and reply parser for every named
+    // protocol mapping. Only this test builds the loopback URL; never contact a provider.
+    private void wireContracts(SSLSocketFactory pinned, JSONObject baseline) throws Exception {
+        for (PersonalProvider p : PersonalProviders.INSTANCE.getAll()) {
+            if (p.getFixedBase()==null) continue;
+            String fixtureRoot = ORIGIN+"/native-provider/contract/"+p.getId()+new URL(p.getFixedBase()).getPath();
+            org.json.JSONArray messages = new org.json.JSONArray().put(new JSONObject()
+                    .put("role","user").put("content","synthetic wire contract"));
+            String answer = new NativeChatTransport().personal(fixtureRoot,p.getAnthropic(),
+                    "synthetic-not-a-credential-"+p.getId(),"ci-"+p.getId(),messages,false,text -> {});
+            assertEquals("wire ok",answer);
+        }
+        JSONObject after = stats(pinned).getJSONObject("wire"), before = baseline.getJSONObject("wire");
+        assertEquals("Every named profile reached its expected local fixture",10,after.length());
+        for (PersonalProvider p : PersonalProviders.INSTANCE.getAll()) if (p.getFixedBase()!=null)
+            assertEquals("One protocol request for "+p.getLabel(),before.optInt(p.getId())+1,after.getInt(p.getId()));
     }
 
     private static void nativeSend(ActivityScenario<MainActivity> scenario,String text,boolean success) {
@@ -227,6 +393,9 @@ public class NativeProviderHttpsTest {
         try {
             try (ActivityScenario<MainActivity> scenario=ActivityScenario.launch(MainActivity.class)) {
                 until(scenario,a -> a.getWindow().getDecorView().findViewWithTag(NativeChatScreen.TAG_SEND)!=null);
+                awaitProfile(scenario,"OpenAI-compatible");
+                verifyNamedPresets(scenario);
+                verifySelectionMigration(scenario);
                 form(scenario,"https://username@127.0.0.1:18443/native-provider/v1",KEY,null,false);
                 assertFalse(activity(scenario,a -> a.prefs.contains("openaikey")));
                 form(scenario,BASE,KEY,null,true);
@@ -238,6 +407,7 @@ public class NativeProviderHttpsTest {
                 // Scope only trust of the ephemeral local CA to this instrumentation process.
                 // Keep the stock hostname verifier and restore the regular TLS factory in finally.
                 HttpsURLConnection.setDefaultSSLSocketFactory(pinned);
+                wireContracts(pinned,baseline);
                 form(scenario,BASE,REJECTED_KEY,BASE,true);
                 nativeSend(scenario,"Native HTTPS rejected credential",false);
                 scenario.onActivity(a -> {
@@ -253,7 +423,24 @@ public class NativeProviderHttpsTest {
                 assertEquals(baseline.getInt("unauthorized")+1,stats(pinned).getInt("unauthorized"));
                 assertTrue("Failed requests and user messages must not expose a reply Copy action",
                         activity(scenario,a -> a.getWindow().getDecorView().findViewWithTag(NativeChatScreen.TAG_COPY_REPLY)==null));
-                form(scenario,BASE,KEY,BASE,true);
+                // A user may paste the completed path rather than the base. The on-wire
+                // fixture accepts one exact route; double-appending must fail the test.
+                String compat = ORIGIN+"/native-provider/v1beta/openai/chat/completions";
+                form(scenario,compat,KEY,BASE,true,"unavailable-fixture");
+                nativeSend(scenario,"Android compatibility recovery",false);
+                scenario.onActivity(a -> {
+                    View decor=a.getWindow().getDecorView();
+                    assertTrue("Show actionable 404 diagnosis",visibleExact(decor,"Provider returned HTTP 404. In Settings, check the HTTPS base URL and model ID."));
+                    java.util.ArrayList<View> leaks=new java.util.ArrayList<>();
+                    decor.findViewsWithText(leaks,"SYNTHETIC_PRIVATE_PROVIDER_DETAIL",View.FIND_VIEWS_WITH_TEXT);
+                    assertTrue("Suppress raw provider body, including embedded provider text",leaks.isEmpty());
+                    assertFalse(a.history.toString().contains("SYNTHETIC_PRIVATE_PROVIDER_DETAIL"));
+                });
+                assertEquals(baseline.getInt("missingModel")+1, stats(pinned).getInt("missingModel"));
+                form(scenario,compat,null,compat,true,"compatible-fixture");
+                nativeSend(scenario,"Android compatibility recovery",true);
+                assertEquals(baseline.getInt("compatCalls")+1, stats(pinned).getInt("compatCalls"));
+                form(scenario,BASE,KEY,compat,true);
                 ciphertext=activity(scenario,a -> a.prefs.getString("openaikey",""));
                 seedClipboard(scenario);
                 nativeSend(scenario,INITIAL,true);

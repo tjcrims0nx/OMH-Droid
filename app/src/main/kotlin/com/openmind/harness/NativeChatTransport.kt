@@ -121,10 +121,10 @@ class NativeChatTransport {
 
     @Throws(Exception::class)
     fun personal(root: String, anthropic: Boolean, token: String?, model: String, messages: JSONArray, debugLocal: Boolean, sink: Sink): String {
-        val uri = address(root, false, debugLocal)
+        val endpoint = personalEndpoint(root, anthropic, debugLocal)
         if (token.isNullOrBlank() || control.containsMatchIn(token) || model.trim().isEmpty() || model.length > 256)
             throw IOException("Provider configuration is incomplete.")
-        val c = open(URL(uri.toASCIIString().trimEnd('/') + if (anthropic) "/messages" else "/chat/completions"))
+        val c = open(endpoint)
         try {
             if (anthropic) {
                 c.setRequestProperty("x-api-key", token)
@@ -234,6 +234,14 @@ class NativeChatTransport {
         private val control = Regex("\\p{Cntrl}")
         private val csrfPattern = Regex("[A-Za-z0-9_-]{16,128}")
         private val authPattern = Regex("[A-Za-z0-9_-]{32,128}")
+
+        /** Keep the exact chosen origin/path; accept either a base or its completed operation URL. */
+        @JvmStatic fun personalEndpoint(root: String, anthropic: Boolean, debugLocal: Boolean): URL {
+            val uri = address(root, false, debugLocal)
+            val suffix = if (anthropic) "/messages" else "/chat/completions"
+            val base = uri.toASCIIString().trimEnd('/')
+            return URL(if (uri.rawPath.orEmpty().trimEnd('/').endsWith(suffix)) base else base + suffix)
+        }
 
         @JvmStatic fun address(input: String, runtime: Boolean, debugLocal: Boolean): URI {
             val uri = URI.create(input.trim())

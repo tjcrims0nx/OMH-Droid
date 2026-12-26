@@ -44,7 +44,7 @@ class MainActivity : Activity() {
     @JvmField var phase = "idle"
 
     @Volatile private var closed = false
-    private val names = arrayOf("OpenAI-compatible", "Anthropic")
+    private val names = PersonalProviders.all.map { it.label }
     private var screen: NativeChatScreen? = null
     private var request: NativeChatTransport? = null
     private var pairing: NativeChatTransport? = null
@@ -67,7 +67,8 @@ class MainActivity : Activity() {
         textSize = size.toFloat()
         setTextColor(Color.WHITE)
     }
-    fun prefix(): String = if (selectedProvider == 1) "anthropic" else "openai"
+    private fun personalProvider() = PersonalProviders.all.getOrNull(selectedProvider)
+    fun prefix(): String = requireNotNull(personalProvider()).prefix
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
@@ -75,8 +76,15 @@ class MainActivity : Activity() {
         showOpenUi()
     }
 
+    private fun savedPersonalIndex(): Int {
+        val savedId = prefs.getString("selectedPersonalId", null)
+        // Before named presets, only 0 and 1 were persisted as personal slots.
+        return if (savedId == null) prefs.getInt("selected", 0).coerceIn(0, 1)
+        else PersonalProviders.all.indexOfFirst { it.id == savedId }.coerceAtLeast(0)
+    }
+
     private fun restoreWorkspace() {
-        selectedProvider = prefs.getInt("selected", 0).coerceIn(0, names.lastIndex)
+        selectedProvider = savedPersonalIndex()
         restoreChats()
         try {
             runtimeProviders = JSONArray(prefs.getString("pairedCatalog", "[]"))
@@ -86,7 +94,7 @@ class MainActivity : Activity() {
             }
         } catch (_: JSONException) {
             runtimeProviders = JSONArray()
-            selectedProvider = prefs.getInt("selected", 0).coerceIn(0, names.lastIndex)
+            selectedProvider = savedPersonalIndex()
         }
     }
 
@@ -95,6 +103,7 @@ class MainActivity : Activity() {
         if (index != selectedProvider) clearAttachments()
         selectedProvider = index
         prefs.edit().putInt("selected", if (index < names.size) index else 0)
+            .putString("selectedPersonalId", personalProvider()?.id)
             .putString("selectedRuntimeId", if (isRuntime()) runtimeProvider().optString("id") else "")
             .apply()
         publish(false)
@@ -246,7 +255,7 @@ class MainActivity : Activity() {
                 val title = chats.optJSONArray(i)?.optJSONObject(0)?.optString("content", "")?.trim().orEmpty()
                 titles.put(if (title.length > 54) title.take(54) + "…" else title)
             }
-            val providerNames = JSONArray(names.toList())
+            val providerNames = JSONArray(names)
             for (i in 0 until runtimeProviders.length()) {
                 providerNames.put("Harness · " + runtimeProviders.getJSONObject(i).getString("label"))
             }
@@ -356,13 +365,28 @@ class MainActivity : Activity() {
 
     fun configure(): AlertDialog? {
         if (busy) return null
-        val prefix = prefix()
+        val provider = personalProvider() ?: return null
+        val prefix = provider.prefix
         val form = form()
-        val url = field(form, "HTTPS base URL", prefs.getString(prefix + "url",
-            if (prefix == "anthropic") "https://api.anthropic.com/v1" else "https://api.openai.com/v1"))
+        val fixedBase = provider.fixedBase
+        val url = if (fixedBase == null) {
+            field(form, "HTTPS base URL", prefs.getString(prefix + "url", provider.defaultBase))
+        } else {
+            form.addView(text("API destination", 14))
+            form.addView(text(fixedBase, 15))
+            when (provider.id) {
+                "gemini" -> form.addView(text("Uses Google's OpenAI-compatible chat API.", 14))
+                "qwen" -> form.addView(text("Singapore endpoint. For another region or workspace, configure OpenAI-compatible instead.", 14))
+                "kimi" -> form.addView(text("International endpoint. For another region, configure OpenAI-compatible instead.", 14))
+            }
+            null
+        }
         val model = field(form, "Model ID", prefs.getString(prefix + "model", ""))
         val token = secretField(form, if (prefs.contains(prefix + "key")) "API key (saved)" else "API key")
-        val dialog = AlertDialog.Builder(this).setTitle("Provider settings").setView(form)
+        form.addView(text("Use the exact API model ID for your account. Send includes recent messages from this chat.", 14))
+        val scroll = android.widget.ScrollView(this).apply { addView(form) }
+        val title = if (fixedBase == null) "Provider settings" else "${provider.label} settings"
+        val dialog = AlertDialog.Builder(this).setTitle(title).setView(scroll)
             .setNegativeButton("Cancel", null)
             .setNeutralButton("Remove") { _, _ ->
                 prefs.edit().remove(prefix + "url").remove(prefix + "model").remove(prefix + "key").apply()
@@ -371,7 +395,7 @@ class MainActivity : Activity() {
         dialog.show()
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
             try {
-                val endpoint = NativeChatTransport.address(url.text.toString(), false, BuildConfig.DEBUG).toString()
+                val endpoint = fixedBase ?: NativeChatTransport.address(requireNotNull(url).text.toString(), false, BuildConfig.DEBUG).toString()
                 val selectedModel = model.text.toString().trim()
                 require(selectedModel.isNotEmpty() && model.length() <= 256)
                 if (token.length() == 0) require(prefs.contains(prefix + "key") && pref(prefix + "url") == endpoint)
@@ -379,7 +403,10 @@ class MainActivity : Activity() {
                 if (token.length() > 0) edit.putString(prefix + "key", encrypt(token.text.toString()))
                 check(edit.commit())
                 dialog.dismiss()
-            } catch (_: Exception) { url.error = "Enter a valid HTTPS URL and model; re-enter the key when changing the URL" }
+            } catch (_: Exception) {
+                if (url != null) url.error = "Enter a valid HTTPS URL and model; re-enter the key when changing the URL"
+                else model.error = "Enter your API model ID and a key for this provider."
+            }
         }
         return dialog
     }
@@ -556,9 +583,11 @@ class MainActivity : Activity() {
     private fun startRequest(prompt: String) {
         if (busy || closed || readingAttachment) return
         val runtime = isRuntime()
-        val anthropic = !runtime && selectedProvider == 1
-        val prefix = prefix()
-        val root = pref(if (runtime) "pairedOrigin" else prefix + "url")
+        val provider = personalProvider()
+        if (!runtime && provider == null) return
+        val anthropic = provider?.anthropic == true
+        val prefix = provider?.prefix.orEmpty()
+        val root = if (runtime) pref("pairedOrigin") else provider!!.configuredBase(pref(prefix + "url"))
         val model = if (runtime) runtimeProvider().optString("id") else pref(prefix + "model")
         val token = try { decrypt(pref(if (runtime) "pairedSecret" else prefix + "key")) }
         catch (_: Exception) { status = "Unable to access saved credentials."; publish(false); return }
@@ -636,6 +665,8 @@ class MainActivity : Activity() {
                             failure is IOException && error == "Access denied (HTTP 403)." ->
                                 if (runtime) "Runtime access denied (HTTP 403). Check your runtime access permissions."
                                 else "Provider access denied (HTTP 403). Check your API key permissions and model access in Settings."
+                            failure is IOException && error == "Endpoint returned HTTP 404." && provider != null ->
+                                provider.notFoundMessage()
                             failure is IOException && error != null && PUBLIC_ERRORS.matches(error) -> error
                             else -> "Request failed. Check the HTTPS address, model and credentials."
                         }

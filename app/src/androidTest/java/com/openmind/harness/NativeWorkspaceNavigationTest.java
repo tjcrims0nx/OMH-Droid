@@ -179,7 +179,7 @@ public final class NativeWorkspaceNavigationTest {
                 require(By.textStartsWith("Provider: ")).click();
             }
             require(By.text("Model provider"));
-            click("Anthropic");
+            click("Anthropic-compatible");
             if (!wide) awaitProviderDialogFocusReturn(scenario);
             verifyProvider(scenario, wide);
 
@@ -215,6 +215,17 @@ public final class NativeWorkspaceNavigationTest {
             click("Close");
             assertTrue(visible(scenario, NativeChatScreen.TAG_COMPOSER));
             verifyProvider(scenario, wide);
+            // Drive the same Gemini choice available to a real tester; do not call the cloud API.
+            if (wide) tap(scenario, NativeChatScreen.TAG_PROVIDER);
+            else { tap(scenario, NativeChatScreen.TAG_MENU); require(By.textStartsWith("Provider: ")).click(); }
+            require(By.text("Model provider"));
+            click("Gemini");
+            if (!wide) awaitProviderDialogFocusReturn(scenario);
+            openSettings(scenario);
+            click("Provider settings");
+            require(By.text("Gemini settings"));
+            require(By.text("https://generativelanguage.googleapis.com/v1beta/openai"));
+            click("Cancel");
         } finally { device.unfreezeRotation(); }
     }
 
@@ -255,10 +266,10 @@ public final class NativeWorkspaceNavigationTest {
 
     private void verifyProvider(ActivityScenario<MainActivity> scenario, boolean wide) {
         if (wide) {
-            require(By.desc("Provider: Anthropic"));
+            require(By.desc("Provider: Anthropic-compatible"));
         } else {
             tap(scenario, NativeChatScreen.TAG_MENU);
-            require(By.text("Provider: Anthropic"));
+            require(By.text("Provider: Anthropic-compatible"));
             click("Close");
             require(By.desc("Navigation menu"));
         }
