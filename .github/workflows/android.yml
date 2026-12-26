@@ -15,18 +15,20 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4, observed run 52002969852
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4, observed run 52002969852
         with:
           distribution: temurin
           java-version: '17'
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4, observed run 52002969852
         with:
           gradle-version: '8.11.1'
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4, observed run 52002969852
         with:
           node-version: '22'
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4, observed run 52002969852
         with:
           repository: tjcrims0nx/openmind-harness
           ref: 0f6648944df1a5fb267ed5e16f4042b4bf66d1d9
@@ -42,10 +44,31 @@ jobs:
           curl -fsSL --retry 3 https://repo.maven.apache.org/maven2/org/json/json/20240303/json-20240303.jar -o "$RUNNER_TEMP/wire-json.jar"
           printf '%s  %s\n' '1acf824a0e7792fe997934e2891f04c88866a57fce345cd3dd9bb785d959b43c' "$RUNNER_TEMP/wire-companion.mjs" '3cf6cd6892e32e2b4c1c39e0f52f5248a2f5b37646fdfbb79a66b46b618414ed' "$RUNNER_TEMP/wire-json.jar" | sha256sum -c
           HARNESS_DIR="$PWD/harness-wire" COMPANION_FILE="$RUNNER_TEMP/wire-companion.mjs" ANDROID_JSON_JAR="$RUNNER_TEMP/wire-json.jar" gradle :app:verifyNativeChatWire
-      - run: gradle :app:assembleDebug
+      - name: Assemble the application and full instrumentation APK once
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 tests/exact-apk/verify-instrumentation-test.py
+          gradle :app:assembleDebug :app:assembleDebugAndroidTest -PomhInstalledTermux=true
       - run: gradle :app:lintDebug
       - name: Verify the canonical native OpenUI parser
         run: gradle :app:verifyNativeOpenUiHost
+      - name: Verify and package the exact debug APK pair
+        run: |
+          set -euo pipefail
+          bash tests/exact-apk/package.sh create exact-input "$GITHUB_SHA"
+          test "$(find exact-input -mindepth 1 -maxdepth 1 -type f | wc -l)" -eq 5
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4, observed run 52002969852
+        with:
+          name: android-exact-apk-pair
+          if-no-files-found: error
+          retention-days: 1
+          path: |
+            exact-input/Harness.apk
+            exact-input/HarnessTest.apk
+            exact-input/git-head.txt
+            exact-input/SHA256SUMS
+            exact-input/signer-sha256.txt
       - name: Hash the APK
         if: always()
         run: |
@@ -54,7 +77,7 @@ jobs:
           else
             echo "No APK was produced; nothing to hash."
           fi
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4, observed run 52002969852
         if: always()
         with:
           name: OMH-Android-debug
@@ -67,20 +90,24 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4, observed run 52002969852
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4, observed run 50854044743
+        with:
+          name: android-exact-apk-pair
+          path: exact-input
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4, observed run 52002969852
         with:
           distribution: temurin
           java-version: '17'
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.11.1'
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4, observed run 52002969852
         with:
           repository: tjcrims0nx/openmind-harness
           ref: e0d30121ed18990a298a0f39a805000e1c959155
           path: harness
-      - uses: actions/setup-node@v4
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4, observed run 52002969852
         with:
           node-version: '22'
       - name: Enable hardware acceleration for Android WebView
@@ -88,11 +115,12 @@ jobs:
           command -v tesseract || (sudo apt-get update && sudo apt-get install -y tesseract-ocr)
           sudo setfacl -m "u:$(id -un):rw" /dev/kvm
           test -r /dev/kvm && test -w /dev/kvm
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'build-tools;35.0.0'
       - name: Build the streaming dashboard fixture
         working-directory: harness/frontend-next
         run: npm install --no-audit --no-fund && npm run build
-      - name: Phone emulator smoke tests
-        uses: reactivecircus/android-emulator-runner@v2
+      - name: Phone emulator smoke tests against the exact build-job APKs
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2, observed runs 52002969852 and 50854044743
         with:
           emulator-options: -no-window -gpu software -feature -Vulkan -no-snapshot -noaudio -no-boot-anim
           disable-linux-hw-accel: false
@@ -101,87 +129,52 @@ jobs:
           arch: x86_64
           profile: pixel_6
           emulator-boot-timeout: 1200
-          script: |
-            nohup python3 tests/mock-provider-server.py > mock-server.log 2>&1 & echo $! > mock-server.pid
-            for i in $(seq 1 30); do curl -sf http://127.0.0.1:18080/v1/models && break || sleep 1; done
-            adb shell wm size 540x960
-            adb shell wm density 240
-            adb logcat -c
-            nohup adb logcat -v threadtime > logcat-raw.txt 2>&1 < /dev/null & echo $! > logcat.pid
-            # Wake + unlock the emulator and disable animations so the
-            # activity window gains focus for Espresso (TCG is slow).
-            adb shell input keyevent KEYCODE_WAKEUP || true
-            adb shell wm dismiss-keyguard || true
-            adb shell input keyevent 82 || true
-            adb shell input swipe 500 1500 500 500 || true
-            adb shell input keyevent 82 || true
-            adb shell settings put global window_animation_scale 0 || true
-            adb shell settings put global transition_animation_scale 0 || true
-            adb shell settings put global animator_duration_scale 0 || true
-            # Forward the emulator's localhost:18080 to the host so the app
-            # and the test reach the mock server without the 10.0.2.2
-            # gateway (which refused connections even with the server alive).
-            adb reverse tcp:18080 tcp:18080 || true
-            bash tests/start-live-dashboard.sh
-            curl -sf http://127.0.0.1:18080/v1/models && echo "mock server alive before tests" || echo "MOCK SERVER NOT ALIVE before tests"
-            # Run the tests, but keep going to collect diagnostics even if they fail.
-            # Use a flag FILE (not a shell variable): the runner executes each
-            # script line as a separate `sh -c`, so variables do not persist.
-            mkdir -p tests/mcp-fixture/evidence-bridge/evidence
-            curl -fsSL --retry 3 https://raw.githubusercontent.com/tjcrims0nx/omh-mcp-bridge/39b0f9a8d9872077524c5c99e5721aba1deff367/evidence/server.mjs -o tests/mcp-fixture/evidence-bridge/evidence/server.mjs
-            curl -fsSL --retry 3 https://raw.githubusercontent.com/tjcrims0nx/omh-mcp-bridge/39b0f9a8d9872077524c5c99e5721aba1deff367/evidence/query.py -o tests/mcp-fixture/evidence-bridge/evidence/query.py
-            printf '%s\n' 'ff1c623181f01c11f67aa1316e430a2e69558ddd8a33430967b8eff80ed118df  tests/mcp-fixture/evidence-bridge/evidence/server.mjs' '25888118e19e3acd955aea546fd570bae15a92e9329eb26c4407ab5c5406140c  tests/mcp-fixture/evidence-bridge/evidence/query.py' | sha256sum -c
-            npm ci --prefix tests/mcp-fixture --ignore-scripts --no-audit --no-fund
-            bash tests/mcp-fixture/start.sh "$RUNNER_TEMP/mcp-fixture"
-            adb reverse tcp:18443 tcp:18443
-            timeout --kill-after=30s 20m gradle :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.mcpFixtureRequired=true "-Pandroid.testInstrumentationRunnerArguments.mcpFixtureCa=$(cat "$RUNNER_TEMP/mcp-fixture/ca.b64")" || touch test-failed.flag
-            sha256sum -c "$RUNNER_TEMP/mcp-fixture/evidence.sha256"
-            bash tests/mcp-fixture/check-evidence-calls.sh "$RUNNER_TEMP/mcp-fixture/server.log"
-            kill "$(cat "$RUNNER_TEMP/mcp-fixture/server.pid")" 2>/dev/null || true
-            curl -sf http://127.0.0.1:18080/v1/models && echo "mock server alive after tests" || echo "MOCK SERVER NOT ALIVE after tests"
-            kill "$(cat logcat.pid)" 2>/dev/null || true
-            sed 's/omh-test-mock-key/[REDACTED]/g' logcat-raw.txt > logcat.txt
-            timeout 10s adb pull /sdcard/Android/data/com.openmind.harness/files/ ./emulator-screenshots/ || true
-            kill $(cat mock-server.pid) 2>/dev/null || pkill -f mock-provider-server.py || true
-            if grep -q "FATAL EXCEPTION" logcat.txt; then echo "CRASH DETECTED in logcat"; exit 1; fi
-            if [ -f test-failed.flag ]; then echo "Tests failed"; exit 1; fi
-            bash tests/termux-installed/run.sh
+          script: bash tests/exact-apk/emulator.sh exact-input exact-evidence phone
       - name: Verify exact phone test counts and no skips
-        run: python3 tests/assert-native-android-results.py
+        run: |
+          set -euo pipefail
+          test -s exact-evidence/status.txt
+          test "$(cat exact-evidence/profile.txt)" = phone
+          test "$(cat exact-input/git-head.txt)" = "$GITHUB_SHA"
+          for name in git-head.txt signer-sha256.txt SHA256SUMS; do
+            cmp "exact-input/$name" "exact-evidence/$name"
+          done
+          for phase in before-ordinary after-ordinary after-termux; do
+            cmp exact-input/SHA256SUMS "exact-evidence/$phase.SHA256SUMS"
+          done
+          python3 tests/exact-apk/verify-instrumentation.py ordinary exact-evidence/ordinary/instrumentation.txt exact-evidence/ordinary/TEST-ordinary.xml
+          python3 tests/assert-native-android-results.py exact-evidence/ordinary
+          python3 tests/exact-apk/verify-instrumentation.py termux exact-evidence/termux/instrumentation.txt exact-evidence/termux/TEST-termux.xml
       - name: Upload phone test artifacts
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4, observed run 52002969852
         with:
           name: android-phone-smoke-test
-          path: |
-            app/build/outputs/androidTest-results/
-            tests/termux-installed/evidence/
-            app/build/reports/androidTests/
-            emulator-screenshots/
-            uploads/
-            logcat.txt
-            mock-server.log
-            dashboard-fixture.log
-            ${{ runner.temp }}/mcp-fixture/server.log
+          if-no-files-found: error
+          path: exact-evidence/
 
   tablet:
     needs: build
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4, observed run 52002969852
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4, observed run 50854044743
+        with:
+          name: android-exact-apk-pair
+          path: exact-input
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4, observed run 52002969852
         with:
           distribution: temurin
           java-version: '17'
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.11.1'
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4, observed run 52002969852
         with:
           repository: tjcrims0nx/openmind-harness
           ref: e0d30121ed18990a298a0f39a805000e1c959155
           path: harness
-      - uses: actions/setup-node@v4
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4, observed run 52002969852
         with:
           node-version: '22'
       - name: Enable hardware acceleration for Android WebView
@@ -189,11 +182,12 @@ jobs:
           command -v tesseract || (sudo apt-get update && sudo apt-get install -y tesseract-ocr)
           sudo setfacl -m "u:$(id -un):rw" /dev/kvm
           test -r /dev/kvm && test -w /dev/kvm
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'build-tools;35.0.0'
       - name: Build the streaming dashboard fixture
         working-directory: harness/frontend-next
         run: npm install --no-audit --no-fund && npm run build
-      - name: Tablet emulator smoke tests
-        uses: reactivecircus/android-emulator-runner@v2
+      - name: Tablet emulator smoke tests against the exact build-job APKs
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2, observed runs 52002969852 and 50854044743
         with:
           emulator-options: -no-window -gpu software -feature -Vulkan -no-snapshot -noaudio -no-boot-anim
           disable-linux-hw-accel: false
@@ -202,65 +196,26 @@ jobs:
           arch: x86_64
           profile: pixel_tablet
           emulator-boot-timeout: 1200
-          script: |
-            nohup python3 tests/mock-provider-server.py > mock-server.log 2>&1 & echo $! > mock-server.pid
-            for i in $(seq 1 30); do curl -sf http://127.0.0.1:18080/v1/models && break || sleep 1; done
-            adb shell wm size 1280x800
-            adb shell wm density 160
-            adb logcat -c
-            nohup adb logcat -v threadtime > logcat-raw.txt 2>&1 < /dev/null & echo $! > logcat.pid
-            # Wake + unlock the emulator and disable animations so the
-            # activity window gains focus for Espresso (TCG is slow).
-            adb shell input keyevent KEYCODE_WAKEUP || true
-            adb shell wm dismiss-keyguard || true
-            adb shell input keyevent 82 || true
-            adb shell input swipe 500 1500 500 500 || true
-            adb shell input keyevent 82 || true
-            adb shell settings put global window_animation_scale 0 || true
-            adb shell settings put global transition_animation_scale 0 || true
-            adb shell settings put global animator_duration_scale 0 || true
-            # Forward the emulator's localhost:18080 to the host so the app
-            # and the test reach the mock server without the 10.0.2.2
-            # gateway (which refused connections even with the server alive).
-            adb reverse tcp:18080 tcp:18080 || true
-            bash tests/start-live-dashboard.sh
-            curl -sf http://127.0.0.1:18080/v1/models && echo "mock server alive before tests" || echo "MOCK SERVER NOT ALIVE before tests"
-            # Run the tests, but keep going to collect diagnostics even if they fail.
-            # Use a flag FILE (not a shell variable): the runner executes each
-            # script line as a separate `sh -c`, so variables do not persist.
-            mkdir -p tests/mcp-fixture/evidence-bridge/evidence
-            curl -fsSL --retry 3 https://raw.githubusercontent.com/tjcrims0nx/omh-mcp-bridge/39b0f9a8d9872077524c5c99e5721aba1deff367/evidence/server.mjs -o tests/mcp-fixture/evidence-bridge/evidence/server.mjs
-            curl -fsSL --retry 3 https://raw.githubusercontent.com/tjcrims0nx/omh-mcp-bridge/39b0f9a8d9872077524c5c99e5721aba1deff367/evidence/query.py -o tests/mcp-fixture/evidence-bridge/evidence/query.py
-            printf '%s\n' 'ff1c623181f01c11f67aa1316e430a2e69558ddd8a33430967b8eff80ed118df  tests/mcp-fixture/evidence-bridge/evidence/server.mjs' '25888118e19e3acd955aea546fd570bae15a92e9329eb26c4407ab5c5406140c  tests/mcp-fixture/evidence-bridge/evidence/query.py' | sha256sum -c
-            npm ci --prefix tests/mcp-fixture --ignore-scripts --no-audit --no-fund
-            bash tests/mcp-fixture/start.sh "$RUNNER_TEMP/mcp-fixture"
-            adb reverse tcp:18443 tcp:18443
-            timeout --kill-after=30s 20m gradle :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.mcpFixtureRequired=true "-Pandroid.testInstrumentationRunnerArguments.mcpFixtureCa=$(cat "$RUNNER_TEMP/mcp-fixture/ca.b64")" || touch test-failed.flag
-            sha256sum -c "$RUNNER_TEMP/mcp-fixture/evidence.sha256"
-            bash tests/mcp-fixture/check-evidence-calls.sh "$RUNNER_TEMP/mcp-fixture/server.log"
-            kill "$(cat "$RUNNER_TEMP/mcp-fixture/server.pid")" 2>/dev/null || true
-            curl -sf http://127.0.0.1:18080/v1/models && echo "mock server alive after tests" || echo "MOCK SERVER NOT ALIVE after tests"
-            kill "$(cat logcat.pid)" 2>/dev/null || true
-            sed 's/omh-test-mock-key/[REDACTED]/g' logcat-raw.txt > logcat.txt
-            timeout 10s adb pull /sdcard/Android/data/com.openmind.harness/files/ ./emulator-screenshots/ || true
-            kill $(cat mock-server.pid) 2>/dev/null || pkill -f mock-provider-server.py || true
-            if grep -q "FATAL EXCEPTION" logcat.txt; then echo "CRASH DETECTED in logcat"; exit 1; fi
-            if [ -f test-failed.flag ]; then echo "Tests failed"; exit 1; fi
-            bash tests/termux-installed/run.sh
+          script: bash tests/exact-apk/emulator.sh exact-input exact-evidence tablet
       - name: Verify exact tablet test counts and no skips
-        run: python3 tests/assert-native-android-results.py
+        run: |
+          set -euo pipefail
+          test -s exact-evidence/status.txt
+          test "$(cat exact-evidence/profile.txt)" = tablet
+          test "$(cat exact-input/git-head.txt)" = "$GITHUB_SHA"
+          for name in git-head.txt signer-sha256.txt SHA256SUMS; do
+            cmp "exact-input/$name" "exact-evidence/$name"
+          done
+          for phase in before-ordinary after-ordinary after-termux; do
+            cmp exact-input/SHA256SUMS "exact-evidence/$phase.SHA256SUMS"
+          done
+          python3 tests/exact-apk/verify-instrumentation.py ordinary exact-evidence/ordinary/instrumentation.txt exact-evidence/ordinary/TEST-ordinary.xml
+          python3 tests/assert-native-android-results.py exact-evidence/ordinary
+          python3 tests/exact-apk/verify-instrumentation.py termux exact-evidence/termux/instrumentation.txt exact-evidence/termux/TEST-termux.xml
       - name: Upload tablet test artifacts
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4, observed run 52002969852
         with:
           name: android-tablet-smoke-test
-          path: |
-            app/build/outputs/androidTest-results/
-            tests/termux-installed/evidence/
-            app/build/reports/androidTests/
-            emulator-screenshots/
-            uploads/
-            logcat.txt
-            mock-server.log
-            dashboard-fixture.log
-            ${{ runner.temp }}/mcp-fixture/server.log
+          if-no-files-found: error
+          path: exact-evidence/
