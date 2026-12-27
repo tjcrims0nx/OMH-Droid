@@ -27,7 +27,7 @@ object PersonalProviders {
     val all: List<PersonalProvider> = listOf(
         PersonalProvider("custom-openai", "OpenAI-compatible", "openai", "https://api.openai.com/v1"),
         PersonalProvider("custom-anthropic", "Anthropic-compatible", "anthropic", "https://api.anthropic.com/v1", true),
-        official("gemini", "Gemini", "https://generativelanguage.googleapis.com/v1beta/openai"),
+        official("gemini", "Gemini", GeminiWire.BASE),
         official("openai", "OpenAI", "https://api.openai.com/v1"),
         official("anthropic", "Anthropic", "https://api.anthropic.com/v1", true),
         official("deepseek", "DeepSeek", "https://api.deepseek.com"),

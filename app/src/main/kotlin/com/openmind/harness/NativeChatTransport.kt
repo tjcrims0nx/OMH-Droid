@@ -18,7 +18,9 @@ import org.json.JSONException
 import org.json.JSONObject
 
 /** Network-only. One instance belongs to precisely one request (or pairing check). */
-class NativeChatTransport {
+class NativeChatTransport internal constructor(private val connectTo: (URL) -> HttpURLConnection) {
+    // Production never rewrites destinations. Tests inject a loopback or memory connection.
+    constructor() : this({ url -> url.openConnection() as HttpURLConnection })
     fun interface Sink { fun delta(text: String) }
 
     @Volatile private var cancelled = false
@@ -37,7 +39,7 @@ class NativeChatTransport {
 
     @Synchronized private fun open(url: URL): HttpURLConnection {
         live()
-        return (url.openConnection() as HttpURLConnection).also {
+        return connectTo(url).also {
             active = it
             it.useCaches = false
             it.instanceFollowRedirects = false
@@ -154,9 +156,54 @@ class NativeChatTransport {
         } finally { close(c) }
     }
 
+    /** One opt-in replay only after an explicit HTTP 503 before reading any response frames.
+     * Never retries a stream, redirects, auth errors, or ambiguous transport/timeout failures. */
+    @Throws(Exception::class)
+    fun gemini(root: String, token: String, model: String, messages: JSONArray, retry503: Boolean, sink: Sink): String {
+        val endpoint = GeminiWire.endpoint(root, model)
+        require(token.isNotBlank() && !control.containsMatchIn(token)) { "Provider configuration is incomplete." }
+        val body = GeminiWire.body(messages)
+        var retried = false
+        while (true) {
+            val c = open(endpoint)
+            val wait: Long
+            try {
+                c.setRequestProperty("x-goog-api-key", token)
+                c.setRequestProperty("Accept", "text/event-stream")
+                write(c, body, 128000)
+                live()
+                if (c.responseCode != 503 || !retry503 || retried) {
+                    ok(c)
+                    if (mime(c) != "text/event-stream") throw invalid()
+                    return c.inputStream.use { streamImpl(it, true, false, sink, true) }
+                }
+                val header = c.getHeaderField("Retry-After")?.trim()
+                wait = when {
+                    header == null -> 600L
+                    header.matches(Regex("[0-9]+")) -> header.toLongOrNull()?.takeIf { it <= 5 }?.times(1000) ?: 5001L
+                    else -> c.getHeaderFieldDate("Retry-After", -1L).let {
+                        if (it < 0) 5001L else (it - System.currentTimeMillis()).coerceAtLeast(0)
+                    }
+                }
+                if (wait > 5000 || System.nanoTime() + wait * 1_000_000 >= deadline) throw IOException("Endpoint returned HTTP 503.")
+            } finally { close(c) }
+            retried = true
+            val until = System.nanoTime() + wait * 1_000_000
+            while (true) {
+                live()
+                val remaining = until - System.nanoTime()
+                if (remaining <= 0) break
+                Thread.sleep(((remaining + 999_999) / 1_000_000).coerceAtMost(50))
+            }
+        }
+    }
+
     /** Only authentic text deltas are emitted; hidden reasoning and tool payloads remain private. */
     @Throws(Exception::class)
-    fun stream(source: InputStream, sse: Boolean, anthropic: Boolean, sink: Sink): String {
+    fun stream(source: InputStream, sse: Boolean, anthropic: Boolean, sink: Sink): String =
+        streamImpl(source, sse, anthropic, sink, false)
+
+    private fun streamImpl(source: InputStream, sse: Boolean, anthropic: Boolean, sink: Sink, gemini: Boolean): String {
         val input = BufferedInputStream(source)
         val reply = StringBuilder()
         val event = StringBuilder()
@@ -185,11 +232,13 @@ class NativeChatTransport {
                 if (event.isEmpty()) continue
                 text = event.toString()
                 event.setLength(0)
-                if (!anthropic && text == "[DONE]") return finished(reply.toString())
+                if (!gemini && !anthropic && text == "[DONE]") return finished(reply.toString())
             }
             val frame = JSONObject(text)
             if (frame.has("error") || frame.optString("type") == "error") throw IOException("The provider interrupted the reply.")
+            var complete = false
             val delta = when {
+                gemini -> GeminiWire.chunk(frame).let { complete = it.second; it.first }
                 !sse -> {
                     if (frame.has("done")) {
                         if (frame.get("done") != true || frame.has("delta") || str(frame, "model").isEmpty()) throw invalid()
@@ -222,7 +271,12 @@ class NativeChatTransport {
             if (!delta.isNullOrEmpty()) {
                 if (reply.length + delta.length > MAX_ANSWER) throw invalid()
                 reply.append(delta)
+                live()
                 sink.delta(delta)
+            }
+            if (complete) {
+                live()
+                return finished(reply.toString())
             }
         }
     }

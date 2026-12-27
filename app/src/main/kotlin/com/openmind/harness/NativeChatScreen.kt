@@ -119,6 +119,7 @@ class NativeChatScreen(private val activity: Activity, private val actions: Acti
     private val attachments: LinearLayout
     private val scroll: ScrollView
     private val title: TextView
+    private val modelCaption: TextView
     private val status: TextView
     private val startup: TextView
     private val menu: ImageButton
@@ -338,6 +339,13 @@ class NativeChatScreen(private val activity: Activity, private val actions: Acti
             setPaddingRelative(dp(14), dp(16), dp(14), dp(12))
         }
         scroll.addView(history, FrameLayout.LayoutParams(-1, -2))
+        modelCaption = label("", 13, MUTED).apply {
+            setPaddingRelative(dp(14), 0, dp(14), dp(2))
+            setSingleLine(true)
+            ellipsize = TextUtils.TruncateAt.MIDDLE
+            visibility = View.GONE
+        }
+        main.addView(modelCaption, LinearLayout.LayoutParams(-1, -2))
         status = label("", 14, MUTED).apply {
             setPaddingRelative(dp(14), dp(2), dp(14), dp(3))
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
@@ -418,6 +426,10 @@ class NativeChatScreen(private val activity: Activity, private val actions: Acti
         if (models != null) for (i in 0 until models.length()) providerNames.add(models.optString(i))
         selected = state.optInt("selected", -1)
         val modelLabel = providerNames.getOrNull(selected) ?: "Provider"
+        val shownId = state.optString("activeModel").take(256).filter { it.code in 32..126 }
+        val caption = if (shownId.isEmpty()) "" else "$modelLabel · $shownId"
+        if (!TextUtils.equals(modelCaption.text, caption)) modelCaption.text = caption
+        modelCaption.visibility = if (caption.isEmpty()) View.GONE else View.VISIBLE
         val modelMenuLabel = "Provider: $modelLabel"
         if (!TextUtils.equals(picker.text, modelMenuLabel)) picker.text = modelMenuLabel
         picker.contentDescription = "Provider: $modelLabel"

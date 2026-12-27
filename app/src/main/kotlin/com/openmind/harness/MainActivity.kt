@@ -47,6 +47,7 @@ class MainActivity : Activity() {
     private val names = PersonalProviders.all.map { it.label }
     private var screen: NativeChatScreen? = null
     private var request: NativeChatTransport? = null
+    private var modelPicker: ProviderModelPicker? = null
     private var pairing: NativeChatTransport? = null
     private var runtimeProviders = JSONArray()
     private var partial = ""
@@ -100,7 +101,10 @@ class MainActivity : Activity() {
 
     fun selectProvider(index: Int) {
         if (busy || index !in 0 until names.size + runtimeProviders.length()) return
-        if (index != selectedProvider) clearAttachments()
+        if (index != selectedProvider) {
+            modelPicker?.close(); modelPicker = null
+            clearAttachments()
+        }
         selectedProvider = index
         prefs.edit().putInt("selected", if (index < names.size) index else 0)
             .putString("selectedPersonalId", personalProvider()?.id)
@@ -260,7 +264,10 @@ class MainActivity : Activity() {
                 providerNames.put("Harness · " + runtimeProviders.getJSONObject(i).getString("label"))
             }
             val files = JSONArray(attachments.map { it.name })
-            view.render(JSONObject().put("providers", providerNames).put("attachments", files)
+            val visibleModel = if (isRuntime()) ProviderModels.runtimeCaption(runtimeProvider())
+                else personalProvider()?.let { pref(it.prefix + "model") }.orEmpty()
+            view.render(JSONObject().put("providers", providerNames).put("activeModel", visibleModel)
+                .put("attachments", files)
                 .put("attachmentsAllowed", isRuntime() && !readingAttachment && !busy)
                 .put("partial", partial).put("phase", phase).put("selected", maxOf(0, selectedProvider))
                 .put("messages", history).put("chats", titles).put("activeChat", currentChat)
@@ -375,33 +382,61 @@ class MainActivity : Activity() {
             form.addView(text("API destination", 14))
             form.addView(text(fixedBase, 15))
             when (provider.id) {
-                "gemini" -> form.addView(text("Uses Google's OpenAI-compatible chat API.", 14))
+                "gemini" -> {
+                    val note = if (pref(prefix + "url").isNotEmpty() && pref(prefix + "url") != fixedBase)
+                        "Re-enter your Gemini key to use Google’s native API. Your saved model is shown below."
+                    else "Uses Google’s native Gemini API. Leave the model blank to use " + GeminiWire.DEFAULT_MODEL + "."
+                    form.addView(text(note, 14))
+                }
                 "qwen" -> form.addView(text("Singapore endpoint. For another region or workspace, configure OpenAI-compatible instead.", 14))
                 "kimi" -> form.addView(text("International endpoint. For another region, configure OpenAI-compatible instead.", 14))
             }
             null
         }
-        val model = field(form, "Model ID", prefs.getString(prefix + "model", ""))
-        val token = secretField(form, if (prefs.contains(prefix + "key")) "API key (saved)" else "API key")
+        val nativeGemini = provider.id == "gemini"
+        form.addView(text("Models · " + provider.label, 18))
+        val model = field(form, "Model ID", pref(prefix + "model").ifEmpty { if (nativeGemini) GeminiWire.DEFAULT_MODEL else "" })
+        val token = secretField(form, if (prefs.contains(prefix + "key") && (!nativeGemini || pref(prefix + "url") == fixedBase)) "API key (saved)" else "API key")
         form.addView(text("Use the exact API model ID for your account. Send includes recent messages from this chat.", 14))
+        val retry = if (nativeGemini) android.widget.CheckBox(this).apply {
+            text = "Retry once if Gemini is temporarily unavailable (503). This sends another request."
+            isChecked = prefs.getBoolean(prefix + "retry503", false)
+            form.addView(this)
+        } else null
         val scroll = android.widget.ScrollView(this).apply { addView(form) }
         val title = if (fixedBase == null) "Provider settings" else "${provider.label} settings"
         val dialog = AlertDialog.Builder(this).setTitle(title).setView(scroll)
             .setNegativeButton("Cancel", null)
             .setNeutralButton("Remove") { _, _ ->
-                prefs.edit().remove(prefix + "url").remove(prefix + "model").remove(prefix + "key").apply()
+                prefs.edit().remove(prefix + "url").remove(prefix + "model").remove(prefix + "key").remove(prefix + "retry503").apply()
+                publish(false)
             }.setPositiveButton("Save", null).create()
+        modelPicker?.close()
+        val picker = ProviderModelPicker(this, form, provider, url, model, token, dialog) { destination ->
+            if (destination == pref(prefix + "url")) decrypt(pref(prefix + "key")) else ""
+        }
+        modelPicker = picker
+        dialog.setOnDismissListener {
+            picker.close()
+            if (modelPicker === picker) modelPicker = null
+        }
         dialog.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
         dialog.show()
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            if (closed || personalProvider()?.id != provider.id) {
+                dialog.dismiss()
+                return@setOnClickListener
+            }
             try {
                 val endpoint = fixedBase ?: NativeChatTransport.address(requireNotNull(url).text.toString(), false, BuildConfig.DEBUG).toString()
-                val selectedModel = model.text.toString().trim()
+                val selectedModel = if (nativeGemini) GeminiWire.model(model.text.toString()) else model.text.toString().trim()
                 require(selectedModel.isNotEmpty() && model.length() <= 256)
                 if (token.length() == 0) require(prefs.contains(prefix + "key") && pref(prefix + "url") == endpoint)
                 val edit = prefs.edit().putString(prefix + "url", endpoint).putString(prefix + "model", selectedModel)
+                if (retry != null) edit.putBoolean(prefix + "retry503", retry.isChecked)
                 if (token.length() > 0) edit.putString(prefix + "key", encrypt(token.text.toString()))
                 check(edit.commit())
+                publish(false)
                 dialog.dismiss()
             } catch (_: Exception) {
                 if (url != null) url.error = "Enter a valid HTTPS URL and model; re-enter the key when changing the URL"
@@ -595,6 +630,7 @@ class MainActivity : Activity() {
             if (runtime) pairRuntime() else configure()
             return
         }
+        val retryGemini = !runtime && provider?.id == "gemini" && prefs.getBoolean(prefix + "retry503", false)
         val files = attachments.isNotEmpty()
         val body = try {
             if (files && !runtime) throw IOException()
@@ -637,6 +673,7 @@ class MainActivity : Activity() {
         Thread({
             try {
                 val answer = if (runtime) run.runtime(root, token, model, body, files, sink)
+                    else if (provider?.id == "gemini") run.gemini(root, token, model, body, retryGemini, sink)
                     else run.personal(root, anthropic, token, model, body, BuildConfig.DEBUG, sink)
                 ui.post {
                     if (!closed && id == generation) {
@@ -667,6 +704,8 @@ class MainActivity : Activity() {
                                 else "Provider access denied (HTTP 403). Check your API key permissions and model access in Settings."
                             failure is IOException && error == "Endpoint returned HTTP 404." && provider != null ->
                                 provider.notFoundMessage()
+                            failure is IOException && error == "Endpoint returned HTTP 503." && provider?.id == "gemini" && !runtime ->
+                                "Gemini is temporarily unavailable (HTTP 503). Try again later; you don’t need to replace your key."
                             failure is IOException && error != null && PUBLIC_ERRORS.matches(error) -> error
                             else -> "Request failed. Check the HTTPS address, model and credentials."
                         }
@@ -708,6 +747,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         closed = true
+        modelPicker?.close(); modelPicker = null
         generation++
         attachmentGeneration++
         screen = null

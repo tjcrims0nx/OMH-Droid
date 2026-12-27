@@ -14,7 +14,10 @@ mkdir -p "$d/classes"
 # socket assertions to those same Kotlin classes and backs them with real HTTPS.
 : "${KOTLIN_TEST_CLASSES:?Run this using gradle :app:verifyNativeChatWire}" "${KOTLIN_TEST_CP:?}"
 native_cp="$KOTLIN_TEST_CLASSES:$ANDROID_JSON_JAR:$KOTLIN_TEST_CP"
-java -m jdk.compiler/com.sun.tools.javac.Main -classpath "$native_cp" -d "$d/classes" "$top/tests/native-chat/NativeChatWireCheck.java"
+java -m jdk.compiler/com.sun.tools.javac.Main -classpath "$native_cp" -d "$d/classes" "$top/tests/native-chat/NativeChatWireCheck.java" "$top/tests/native-chat/NativeGeminiWireCheck.java" "$top/tests/native-chat/NativeProviderModelsCheck.java"
+java -cp "$d/classes:$native_cp" com.openmind.harness.NativeProviderModelsCheck
+java -cp "$d/classes:$native_cp" com.openmind.harness.NativeGeminiWireCheck
+node "$top/tests/mcp-fixture/verify-gemini-contract.mjs"
 node "$top/tests/native-chat/fixture.mjs" "$d" & p=$!
 for _ in $(seq 1 150);do [[ -s "$d/urls" ]] && break;kill -0 "$p";sleep .1;done
 mapfile -t urls < "$d/urls"

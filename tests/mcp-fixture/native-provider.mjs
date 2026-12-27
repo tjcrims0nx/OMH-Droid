@@ -8,7 +8,7 @@ const compat = '/native-provider/v1beta/openai/chat/completions';
 const wireProfiles = new Map([
   ['/native-provider/contract/openai/v1/chat/completions', 'openai'],
   ['/native-provider/contract/anthropic/v1/messages', 'anthropic'],
-  ['/native-provider/contract/gemini/v1beta/openai/chat/completions', 'gemini'],
+  ['/native-provider/contract/gemini/v1beta/models/ci-gemini:streamGenerateContent?alt=sse', 'gemini'],
   ['/native-provider/contract/deepseek/chat/completions', 'deepseek'],
   ['/native-provider/contract/groq/openai/v1/chat/completions', 'groq'],
   ['/native-provider/contract/together/v1/chat/completions', 'together'],
@@ -37,7 +37,8 @@ export async function tryNativeProviderFixture(req, res) {
   }
   const wireId = wireProfiles.get(req.url);
   const expectedKey = 'synthetic-not-a-credential-'+wireId;
-  const validAuth = wireId === 'anthropic'
+  const validAuth = wireId === 'gemini' ? req.headers['x-goog-api-key']===expectedKey && !req.headers.authorization && !req.headers['x-api-key'] && !req.headers['anthropic-version']
+    : wireId === 'anthropic'
     ? !req.headers.authorization && req.headers['x-api-key']===expectedKey && req.headers['anthropic-version']==='2023-06-01'
     : req.headers.authorization === (wireId ? 'Bearer '+expectedKey : authorized) && !req.headers['x-api-key'] && !req.headers['anthropic-version'];
   if (req.method !== 'POST' || (!wireId && ![endpoint, redirect, compat].includes(req.url)) || !validAuth) {
@@ -59,6 +60,19 @@ export async function tryNativeProviderFixture(req, res) {
   }
   let body;
   try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch {}
+  if (wireId==='gemini') {
+    const turn=body?.contents?.[0], part=turn?.parts?.[0];
+    const ok=body && Object.keys(body).sort().join('|')==='contents|generationConfig' && body.generationConfig?.maxOutputTokens===4096
+      && Object.keys(body.generationConfig).join('|')==='maxOutputTokens' && Array.isArray(body.contents) && body.contents.length===1
+      && turn?.role==='user' && Object.keys(turn).sort().join('|')==='parts|role' && Array.isArray(turn.parts) && turn.parts.length===1
+      && part?.text==='synthetic wire contract' && Object.keys(part).join('|')==='text';
+    if (!ok || req.headers['x-omh-csrf'] || req.headers.origin || !String(req.headers['content-type']).startsWith('application/json')) {
+      counts.unexpected++; json(res,400,{error:'invalid native Gemini contract'}); return true;
+    }
+    counts.wire.gemini=(counts.wire.gemini||0)+1;
+    res.writeHead(200,{'content-type':'text/event-stream','cache-control':'no-store'});
+    res.end('data: '+JSON.stringify({candidates:[{index:0,content:{parts:[{text:'wire ok'}]},finishReason:'STOP'}]})+'\n\n'); return true;
+  }
   if (wireId) {
     const ok = body?.model === 'ci-'+wireId && body.stream === true && Array.isArray(body.messages)
       && body.messages.length===1 && body.messages[0]?.role==='user' && body.messages[0].content==='synthetic wire contract'

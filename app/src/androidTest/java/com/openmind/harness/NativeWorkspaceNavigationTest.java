@@ -224,7 +224,7 @@ public final class NativeWorkspaceNavigationTest {
             openSettings(scenario);
             click("Provider settings");
             require(By.text("Gemini settings"));
-            require(By.text("https://generativelanguage.googleapis.com/v1beta/openai"));
+            require(By.text("https://generativelanguage.googleapis.com/v1beta"));
             click("Cancel");
         } finally { device.unfreezeRotation(); }
     }

@@ -132,7 +132,7 @@ public class NativeProviderHttpsTest {
         String[][] expected = {
             {"OpenAI", "openai", "https://api.openai.com/v1"},
             {"Anthropic", "anthropic", "https://api.anthropic.com/v1"},
-            {"Gemini", "gemini", "https://generativelanguage.googleapis.com/v1beta/openai"},
+            {"Gemini", "gemini", "https://generativelanguage.googleapis.com/v1beta"},
             {"DeepSeek", "deepseek", "https://api.deepseek.com"},
             {"Groq", "groq", "https://api.groq.com/openai/v1"},
             {"Together", "together", "https://api.together.ai/v1"},
@@ -169,9 +169,15 @@ public class NativeProviderHttpsTest {
                 assertEquals("", profile.configuredBase("https://elsewhere.invalid/v1"));
                 assertEquals(row[2], profile.configuredBase(row[2]));
                 try {
-                    String expectedPost = row[2] + (profile.getAnthropic() ? "/messages" : "/chat/completions");
-                    assertEquals(expectedPost, NativeChatTransport.personalEndpoint(row[2],profile.getAnthropic(),false).toString());
-                    assertEquals(expectedPost, NativeChatTransport.personalEndpoint(expectedPost,profile.getAnthropic(),false).toString());
+                    if ("gemini".equals(row[1])) {
+                        assertEquals("", profile.configuredBase(row[2]+"/openai"));
+                        assertEquals(row[2]+"/models/gemini-3.5-flash-lite:streamGenerateContent?alt=sse",
+                            GeminiWire.INSTANCE.endpoint(row[2], "").toString());
+                    } else {
+                        String expectedPost = row[2] + (profile.getAnthropic() ? "/messages" : "/chat/completions");
+                        assertEquals(expectedPost, NativeChatTransport.personalEndpoint(row[2],profile.getAnthropic(),false).toString());
+                        assertEquals(expectedPost, NativeChatTransport.personalEndpoint(expectedPost,profile.getAnthropic(),false).toString());
+                    }
                 } catch (Exception e) { throw new AssertionError("Unexpected URL construction error",e); }
                 a.selectProvider(index);
                 String prefix = "preset-"+row[1]+"-";
@@ -185,6 +191,7 @@ public class NativeProviderHttpsTest {
                 assertTrue("Key must be password-masked",secret.getTransformationMethod() instanceof android.text.method.PasswordTransformationMethod);
                 assertFalse("Never save key field in instance state",secret.isSaveEnabled());
                 String id="ci-"+row[1], key="synthetic-not-a-credential-"+row[1];
+                if ("gemini".equals(row[1])) assertEquals("gemini-3.5-flash-lite", model.getText().toString());
                 model.setText(id);
                 dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
                 assertTrue("First save cannot borrow any other provider's key",dialog.isShowing());
@@ -214,6 +221,22 @@ public class NativeProviderHttpsTest {
             for (int i = 2; i < providers.size(); i++) if ("gemini".equals(providers.get(i).getId())) gemini = i;
             assertTrue(gemini >= 2);
             a.selectProvider(gemini);
+            // Simulate the previous tested APK’s saved named Gemini slot. Never silently reuse its key.
+            String prefix = "preset-gemini-";
+            assertTrue(a.prefs.edit().putString(prefix+"url",GeminiWire.BASE+"/openai").commit());
+            AlertDialog migrated = a.configure(); View root = migrated.getWindow().getDecorView();
+            assertEquals("ci-gemini", field(root,"Model ID").getText().toString());
+            assertEquals(0, field(root,"API key").length());
+            migrated.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+            assertTrue(migrated.isShowing());
+            assertEquals(GeminiWire.BASE+"/openai", a.prefs.getString(prefix+"url",""));
+            field(root,"API key").setText("inert-migration-fixture");
+            field(root,"Model ID").setText("");
+            migrated.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+            assertFalse(migrated.isShowing());
+            assertFalse(a.prefs.getBoolean(prefix+"retry503",false));
+            assertEquals(GeminiWire.BASE, a.prefs.getString(prefix+"url",""));
+            assertEquals(GeminiWire.DEFAULT_MODEL,a.prefs.getString(prefix+"model",""));
             a.configure().getButton(AlertDialog.BUTTON_NEUTRAL).performClick();
         });
         // AlertDialog posts its neutral action on the main Looper; don't check before it runs.
@@ -271,8 +294,18 @@ public class NativeProviderHttpsTest {
             String fixtureRoot = ORIGIN+"/native-provider/contract/"+p.getId()+new URL(p.getFixedBase()).getPath();
             org.json.JSONArray messages = new org.json.JSONArray().put(new JSONObject()
                     .put("role","user").put("content","synthetic wire contract"));
-            String answer = new NativeChatTransport().personal(fixtureRoot,p.getAnthropic(),
+            String answer;
+            if ("gemini".equals(p.getId())) {
+                NativeChatTransport transport = new NativeChatTransport(official -> {
+                    assertEquals("https://generativelanguage.googleapis.com/v1beta/models/ci-gemini:streamGenerateContent?alt=sse",official.toString());
+                    try { return (java.net.HttpURLConnection)new URL(ORIGIN+"/native-provider/contract/gemini"+official.getFile()).openConnection(); }
+                    catch (java.io.IOException e) { throw new AssertionError(e); }
+                });
+                answer=transport.gemini(p.getFixedBase(),"synthetic-not-a-credential-gemini","ci-gemini",messages,false,text -> {});
+            } else {
+                answer=new NativeChatTransport().personal(fixtureRoot,p.getAnthropic(),
                     "synthetic-not-a-credential-"+p.getId(),"ci-"+p.getId(),messages,false,text -> {});
+            }
             assertEquals("wire ok",answer);
         }
         JSONObject after = stats(pinned).getJSONObject("wire"), before = baseline.getJSONObject("wire");
