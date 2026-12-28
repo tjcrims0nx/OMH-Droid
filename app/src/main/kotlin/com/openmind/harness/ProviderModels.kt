@@ -14,7 +14,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener
 
-/** Metadata only: no caller-provided network target, generation request, credentials in URLs, or retries. */
+/** Catalog reads use a registered preset or the exact configured custom base. */
 internal object ProviderModels {
     enum class Site(val base: String, val path: String) {
         OPENAI("https://api.openai.com/v1", "/models?limit=100"),
@@ -24,6 +24,8 @@ internal object ProviderModels {
         GROQ("https://api.groq.com/openai/v1", "/models"),
         TOGETHER("https://api.together.ai/v1", "/models"),
         OPENROUTER("https://openrouter.ai/api/v1", "/models/user"),
+        GLM("https://api.z.ai/api/paas/v4", "/models"),
+        QWEN("https://dashscope-intl.aliyuncs.com/compatible-mode/v1", "/models"),
         KIMI("https://api.moonshot.ai/v1", "/models");
 
         fun target(cursor: String?): URL {
@@ -42,6 +44,31 @@ internal object ProviderModels {
             "custom-openai" -> route.takeUnless { it == Site.GEMINI || it == Site.ANTHROPIC }
             "custom-anthropic" -> route.takeIf { it == Site.ANTHROPIC }
             else -> route.takeIf { registered.fixedBase == it.base && registered.id == it.name.lowercase(java.util.Locale.ROOT) }
+        }
+    }
+
+    class Destination private constructor(val protocol: Site, private val custom: String?) {
+        fun target(cursor: String?): URL {
+            if (custom == null) return protocol.target(cursor)
+            val query = protocol.target(cursor).query
+            return URL(custom + "/models" + if (cursor == null || query == null) "" else "?$query")
+        }
+
+        companion object {
+            fun resolve(provider: PersonalProvider, input: String): Destination? {
+                if (provider !in PersonalProviders.all) return null
+                if (provider.fixedBase != null) return site(provider, input)?.let { Destination(it, null) }
+                val suffix = if (provider.anthropic) "/messages" else "/chat/completions"
+                val uri = try { NativeChatTransport.address(input, false, false) } catch (_: Exception) { return null }
+                if (uri.rawPath.contains('%') || uri.rawPath.split("/").any { it == "." || it == ".." } ||
+                    uri.normalize() != uri || uri.rawPath.contains("//")) return null
+                val base = uri.toASCIIString().trimEnd('/').removeSuffix(suffix)
+                if (base.endsWith("/models") || base.endsWith("/messages") || base.endsWith("/chat/completions")) return null
+                site(provider, base)?.let { return Destination(it, null) }
+                if (Site.values().any { it.base.equals(base, true) }) return null
+                return Destination(if (provider.anthropic) Site.ANTHROPIC else Site.OPENAI, base)
+            }
+            fun preset(site: Site) = Destination(site, null)
         }
     }
 
@@ -123,7 +150,9 @@ internal object ProviderModels {
             }
         }
         private fun checkActive() { if (cancelled.get()) throw IOException("Stopped") }
-        fun run(site: Site, key: String): Result {
+        fun run(site: Site, key: String) = run(Destination.preset(site), key)
+        fun run(destination: Destination, key: String): Result {
+            val site = destination.protocol
             require(key.length in 1..4096 && key.all { it.code in 33..126 })
             checkActive()
             val deadline = object : TimerTask() { override fun run() = cancelCall() }
@@ -133,7 +162,7 @@ internal object ProviderModels {
             try {
                 repeat(4) {
                     checkActive()
-                    val c = open(site.target(cursor))
+                    val c = open(destination.target(cursor))
                     active.set(c)
                     val page = try {
                         checkActive()

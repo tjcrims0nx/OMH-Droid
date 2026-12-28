@@ -416,6 +416,47 @@ public class NativeProviderHttpsTest {
         } finally { c.disconnect(); }
     }
 
+    private void chooseFromCatalog(ActivityScenario<MainActivity> scenario, SSLSocketFactory pinned,
+                                   String savedAddress) throws Exception {
+        JSONObject before = stats(pinned);
+        AlertDialog dialog = activity(scenario, a -> {
+            AlertDialog settings = a.configure();
+            View root = settings.getWindow().getDecorView();
+            EditText endpoint = field(root, "HTTPS base URL");
+            assertEquals(savedAddress, endpoint.getText().toString());
+            EditText key = field(root, "API key (saved)");
+            assertEquals(0, key.length());
+            key.setText("discard-on-address-edit");
+            endpoint.setText(BASE);
+            assertEquals(0, key.length());
+            assertEquals(0, field(root, "Model ID").length());
+            key.setText(KEY);
+            return settings;
+        });
+        String title = "Choose a discovered model";
+        until(scenario, a -> visibleExact(dialog.getWindow().getDecorView(), title));
+        scenario.onActivity(a -> {
+            View root = dialog.getWindow().getDecorView();
+            assertEquals("Discovery must not choose for the user", 0, field(root, "Model ID").length());
+            java.util.ArrayList<View> matches = new java.util.ArrayList<>();
+            root.findViewsWithText(matches, title, View.FIND_VIEWS_WITH_TEXT);
+            assertEquals(1, matches.size());
+            assertTrue(matches.get(0).performClick());
+        });
+        androidx.test.espresso.Espresso.onView(androidx.test.espresso.matcher.ViewMatchers.withText(MODEL))
+            .inRoot(androidx.test.espresso.matcher.RootMatchers.isDialog())
+            .perform(androidx.test.espresso.action.ViewActions.click());
+        scenario.onActivity(a -> {
+            assertEquals(MODEL, field(dialog.getWindow().getDecorView(), "Model ID").getText().toString());
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+            assertFalse(dialog.isShowing());
+            assertEquals(MODEL, a.prefs.getString("openaimodel", ""));
+        });
+        JSONObject after = stats(pinned);
+        assertEquals(before.getInt("catalogs") + 1, after.getInt("catalogs"));
+        assertEquals("Catalog lookup cannot generate a reply", before.getInt("calls"), after.getInt("calls"));
+    }
+
     @Test public void customProviderFormUsesKeystoreAndRealTlsWithoutForwardingBearer() throws Exception {
         assertTrue(InstrumentationRegistry.getInstrumentation().getTargetContext()
                 .getSharedPreferences("omh",0).edit().clear().commit());
@@ -473,7 +514,7 @@ public class NativeProviderHttpsTest {
                 form(scenario,compat,null,compat,true,"compatible-fixture");
                 nativeSend(scenario,"Android compatibility recovery",true);
                 assertEquals(baseline.getInt("compatCalls")+1, stats(pinned).getInt("compatCalls"));
-                form(scenario,BASE,KEY,compat,true);
+                chooseFromCatalog(scenario,pinned,compat);
                 ciphertext=activity(scenario,a -> a.prefs.getString("openaikey",""));
                 seedClipboard(scenario);
                 nativeSend(scenario,INITIAL,true);

@@ -22,14 +22,34 @@ internal class ProviderModelPicker(
     private var call: ProviderModels.Call? = null
     private var revision = 0
     private var results: List<String> = emptyList()
+    private var pickedModel: String? = null
     private var modal: AlertDialog? = null
     private var closed = false
 
     private fun uri() = provider.fixedBase ?: uriField?.text?.toString().orEmpty()
-    private fun route() = ProviderModels.site(provider, uri())
+    private fun route() = ProviderModels.Destination.resolve(provider, uri())
     private fun current(at: Int) = !closed && at == revision && parent.isShowing && !owner.isDestroyed && !owner.isFinishing
 
+    private var pending: Runnable? = null
+    private fun unschedule() {
+        pending?.let { form.removeCallbacks(it) }
+        pending = null
+    }
+    private fun schedule(delay: Long) {
+        unschedule()
+        val at = revision
+        val work = Runnable {
+            if (!current(at) || call != null) return@Runnable
+            val site = route() ?: return@Runnable
+            val key = try { credential.text.toString().ifEmpty { savedKey(uri()) } } catch (_: Exception) { "" }
+            if (key.isEmpty()) notice.text = "Enter the API key for this provider and URL."
+            else load(site, key, at)
+        }
+        pending = work
+        form.postDelayed(work, delay)
+    }
     private fun reset() {
+        unschedule()
         revision++
         val old = call
         call = null
@@ -41,7 +61,7 @@ internal class ProviderModelPicker(
         val site = route()
         discover.isEnabled = site != null
         notice.text = if (site == null) "Automatic lookup is unavailable for this URL. Enter the model ID manually."
-            else "Discover the model IDs listed by this provider, or enter one manually. Nothing is sent until you confirm."
+            else "Models load automatically using this key at " + site.target(null).authority + ". You can also enter a model ID."
     }
 
     private fun watch(field: EditText, changed: () -> Unit) = field.addTextChangedListener(object : TextWatcher {
@@ -52,43 +72,39 @@ internal class ProviderModelPicker(
 
     init {
         form.addView(discover); form.addView(choose); form.addView(notice)
-        watch(credential) { reset() }
+        watch(credential) {
+            if (model.text.toString() == pickedModel) model.setText("")
+            pickedModel = null
+            reset()
+            if (credential.length() > 0) schedule(850)
+        }
         if (uriField != null) watch(uriField) {
             // A newly typed key or a model from the old URI must not follow an address edit.
             if (credential.length() > 0) credential.setText("")
+            pickedModel = null
             if (model.length() > 0) model.setText("")
             reset()
         }
         reset()
+        schedule(300)
         choose.setOnClickListener {
             if (results.isEmpty() || closed) return@setOnClickListener
             val at = revision
             val snapshot = results.toTypedArray()
-            modal = AlertDialog.Builder(owner).setTitle("Choose a model • " + provider.label)
-                .setItems(snapshot) { _, i ->
+            modal = AlertDialog.Builder(owner).setTitle(provider.label + " · " + route()?.target(null)?.authority)
+                .setSingleChoiceItems(snapshot, snapshot.indexOf(model.text.toString())) { dialog, i ->
+                    dialog.dismiss()
                     if (current(at) && i in snapshot.indices) {
+                        pickedModel = snapshot[i]
                         model.setText(snapshot[i]); model.setSelection(model.length())
                         notice.text = "Selected " + snapshot[i] + ". Tap Save to apply."
                     }
                 }.setNegativeButton("Cancel", null).show()
         }
-        discover.setOnClickListener {
-            val site = route() ?: return@setOnClickListener
-            val at = revision
-            modal = AlertDialog.Builder(owner).setTitle("Discover models?")
-                .setMessage("Send only this provider’s API key to " + site.target(null) +
-                    " to read its model catalog? No chat messages or generation requests will be sent.")
-                .setNegativeButton("Cancel", null).setPositiveButton("Discover") { _, _ ->
-                    if (current(at) && route() == site) {
-                        val key = try { credential.text.toString().ifEmpty { savedKey(uri()) } } catch (_: Exception) { "" }
-                        if (key.isEmpty()) notice.text = "Enter the key for this exact provider and URL first."
-                        else load(site, key, at)
-                    }
-                }.show()
-        }
+        discover.setOnClickListener { schedule(0) }
     }
 
-    private fun load(site: ProviderModels.Site, key: String, at: Int) {
+    private fun load(site: ProviderModels.Destination, key: String, at: Int) {
         val worker = ProviderModels.Call()
         call?.cancel(); call = worker
         results = emptyList(); choose.visibility = View.GONE
@@ -123,6 +139,7 @@ internal class ProviderModelPicker(
 
     fun close() {
         closed = true; revision++
+        unschedule()
         call?.cancel(); call = null
         modal?.dismiss(); modal = null; results = emptyList()
     }

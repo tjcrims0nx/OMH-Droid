@@ -48,7 +48,24 @@ public final class NativeProviderModelsCheck {
             ok((r.getRequestProperty("anthropic-version")!=null)==(s==ProviderModels.Site.ANTHROPIC));
             ok(result.getIds().equals(List.of(s==ProviderModels.Site.GEMINI?"gemini-good":"example/chat:free"))&&!result.getPartial());
         }
-        for(String id:List.of("qwen","glm")) ok(M.site(provider(id),provider(id).getDefaultBase())==null);
+        for(String id:List.of("qwen","glm")) ok(M.site(provider(id),provider(id).getDefaultBase())!=null);
+        for (String id: List.of("custom-openai","custom-anthropic")) {
+            var custom=provider(id);
+            var resolver=ProviderModels.Destination.Companion;
+            for(String base:List.of("http://bad.invalid","https://user@host.invalid","https://host.invalid/?q=x","https://host.invalid/#f","https://host.invalid/../v1"))
+                ok(resolver.resolve(custom,base)==null);
+            String base="https://models.example:9443/team/v1";
+            for(String address:List.of(base,base+"/",base+(custom.getAnthropic()?"/messages":"/chat/completions"))){
+                var target=resolver.resolve(custom,address);
+                List<Recorded> observations=new ArrayList<>();
+                var result=new ProviderModels.Call(u->{var rec=new Recorded(u,row("team/model"));observations.add(rec);return rec;}).run(target,KEY);
+                ok(result.getIds().equals(List.of("team/model")) && observations.size()==1);
+                var req=observations.get(0);
+                ok(req.getURL().toString().equals(base+"/models"));
+                ok(custom.getAnthropic()?KEY.equals(req.getRequestProperty("x-api-key")):("Bearer "+KEY).equals(req.getRequestProperty("Authorization")));
+                ok(!req.getInstanceFollowRedirects());
+            }
+        }
         for(String base:List.of("https://my.example/v1","https://api.openai.com.evil/v1","https://a@api.openai.com/v1","https://API.OPENAI.COM/v1"))ok(M.site(provider("custom-openai"),base)==null);
         var routed=new org.json.JSONObject().put("id","gemini-provider-route").put("model","gemini-picked-model");
         ok(M.runtimeCaption(routed).equals("gemini-picked-model"));
