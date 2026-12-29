@@ -77,6 +77,7 @@ class NativeChatScreen(private val activity: Activity, private val actions: Acti
         const val TAG_SIDEBAR = "omh.native.sidebar"
         const val TAG_SEND = "omh.native.send"
         const val TAG_NEW_CHAT = "omh.native.new-chat"
+        const val TAG_MODEL_PICKER = "omh.native.composer-model"
         const val TAG_PROVIDER = "omh.native.provider"
         const val TAG_SETTINGS = "omh.native.settings"
         const val TAG_MENU = "omh.native.menu"
@@ -119,7 +120,7 @@ class NativeChatScreen(private val activity: Activity, private val actions: Acti
     private val attachments: LinearLayout
     private val scroll: ScrollView
     private val title: TextView
-    private val modelCaption: TextView
+    private val modelCaption: Button
     private val status: TextView
     private val startup: TextView
     private val menu: ImageButton
@@ -142,6 +143,7 @@ class NativeChatScreen(private val activity: Activity, private val actions: Acti
     private var lastMessageCount = 0
     private var ready = false
     private var busy = false
+    private var runtimeSelected = false
     private var attachmentsAllowed = false
     private var sidebarOpen = true
     private var pending: Pending? = null
@@ -339,13 +341,6 @@ class NativeChatScreen(private val activity: Activity, private val actions: Acti
             setPaddingRelative(dp(14), dp(16), dp(14), dp(12))
         }
         scroll.addView(history, FrameLayout.LayoutParams(-1, -2))
-        modelCaption = label("", 13, MUTED).apply {
-            setPaddingRelative(dp(14), 0, dp(14), dp(2))
-            setSingleLine(true)
-            ellipsize = TextUtils.TruncateAt.MIDDLE
-            visibility = View.GONE
-        }
-        main.addView(modelCaption, LinearLayout.LayoutParams(-1, -2))
         status = label("", 14, MUTED).apply {
             setPaddingRelative(dp(14), dp(2), dp(14), dp(3))
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
@@ -389,9 +384,20 @@ class NativeChatScreen(private val activity: Activity, private val actions: Acti
             contentDescription = "Attach a file"
             tag = TAG_ATTACHMENT
         }
-        composeRow.addView(attachment)
+        val tools = row().apply { gravity = Gravity.CENTER_VERTICAL }
+        composer.addView(tools)
+        tools.addView(attachment, LinearLayout.LayoutParams(dp(48), dp(48)))
+        modelCaption = flatAction("Model") {
+            if (runtimeSelected) showProviders()
+            else fire("chooseModel")
+        }.apply {
+            tag = TAG_MODEL_PICKER
+            setSingleLine(true)
+            ellipsize = TextUtils.TruncateAt.MIDDLE
+        }
+        tools.addView(modelCaption, LinearLayout.LayoutParams(0, dp(48), 1f))
         send = button("Send", true, ::sendOrStop).apply { tag = TAG_SEND }
-        composeRow.addView(send, LinearLayout.LayoutParams(-2, dp(48)))
+        tools.addView(send, LinearLayout.LayoutParams(-2, dp(48)))
         draft.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) { refreshControls() }
@@ -415,6 +421,7 @@ class NativeChatScreen(private val activity: Activity, private val actions: Acti
     fun render(state: JSONObject) {
         val wasBusy = busy
         busy = state.optBoolean("busy")
+        runtimeSelected = state.optBoolean("runtimeSelected")
         attachmentsAllowed = state.optBoolean("attachmentsAllowed")
         ready = true
         if (startup.visibility == View.VISIBLE) {
@@ -427,9 +434,9 @@ class NativeChatScreen(private val activity: Activity, private val actions: Acti
         selected = state.optInt("selected", -1)
         val modelLabel = providerNames.getOrNull(selected) ?: "Provider"
         val shownId = state.optString("activeModel").take(256).filter { it.code in 32..126 }
-        val caption = if (shownId.isEmpty()) "" else "$modelLabel · $shownId"
+        val caption = (shownId.ifEmpty { modelLabel }) + "  ⌄"
         if (!TextUtils.equals(modelCaption.text, caption)) modelCaption.text = caption
-        modelCaption.visibility = if (caption.isEmpty()) View.GONE else View.VISIBLE
+        modelCaption.contentDescription = "Choose model · $modelLabel · $shownId"
         val modelMenuLabel = "Provider: $modelLabel"
         if (!TextUtils.equals(picker.text, modelMenuLabel)) picker.text = modelMenuLabel
         picker.contentDescription = "Provider: $modelLabel"
@@ -480,6 +487,7 @@ class NativeChatScreen(private val activity: Activity, private val actions: Acti
 
     private fun refreshControls() {
         picker.isEnabled = ready && !busy && providerNames.isNotEmpty()
+        modelCaption.isEnabled = picker.isEnabled
         attachment.isEnabled = ready && !busy && attachmentsAllowed
         attachment.alpha = if (attachment.isEnabled) 1f else .48f
         attachment.contentDescription = if (attachmentsAllowed) "Attach a file"

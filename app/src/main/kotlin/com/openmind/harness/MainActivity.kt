@@ -47,6 +47,7 @@ class MainActivity : Activity() {
     private val names = PersonalProviders.all.map { it.label }
     private var screen: NativeChatScreen? = null
     private var request: NativeChatTransport? = null
+    private var composerCatalog: AlertDialog? = null
     private var modelPicker: ProviderModelPicker? = null
     private var pairing: NativeChatTransport? = null
     private var runtimeProviders = JSONArray()
@@ -102,6 +103,7 @@ class MainActivity : Activity() {
     fun selectProvider(index: Int) {
         if (busy || index !in 0 until names.size + runtimeProviders.length()) return
         if (index != selectedProvider) {
+            composerCatalog?.dismiss(); composerCatalog = null
             modelPicker?.close(); modelPicker = null
             clearAttachments()
         }
@@ -242,6 +244,7 @@ class MainActivity : Activity() {
             "newChat" -> newChat()
             "chat" -> selectChat(index)
             "provider" -> selectProvider(index)
+            "chooseModel" -> chooseModel()
             "send" -> payload?.let { submit(it.optString("text", "")) }
             "stop" -> cancelRequest()
             "pickAttachment" -> pickAttachment()
@@ -266,7 +269,7 @@ class MainActivity : Activity() {
             val files = JSONArray(attachments.map { it.name })
             val visibleModel = if (isRuntime()) ProviderModels.runtimeCaption(runtimeProvider())
                 else personalProvider()?.let { pref(it.prefix + "model") }.orEmpty()
-            view.render(JSONObject().put("providers", providerNames).put("activeModel", visibleModel)
+            view.render(JSONObject().put("providers", providerNames).put("activeModel", visibleModel).put("runtimeSelected", isRuntime())
                 .put("attachments", files)
                 .put("attachmentsAllowed", isRuntime() && !readingAttachment && !busy)
                 .put("partial", partial).put("phase", phase).put("selected", maxOf(0, selectedProvider))
@@ -370,6 +373,71 @@ class MainActivity : Activity() {
         return String(cipher.doFinal(Base64.decode(parts[1], Base64.NO_WRAP)), Charsets.UTF_8)
     }
 
+    private fun chooseModel() {
+        if (closed || busy || readingAttachment || composerCatalog?.isShowing == true) return
+        val provider = personalProvider() ?: return
+        val prefix = provider.prefix
+        val root = provider.configuredBase(pref(prefix + "url"))
+        val sealedKey = pref(prefix + "key")
+        val destination = ProviderModels.Destination.resolve(provider, root)
+        if (destination == null || root.isEmpty() || sealedKey.isEmpty()) { configure(); return }
+        val key = try { decrypt(sealedKey) } catch (_: Exception) {
+            status = "Unable to access saved credentials."; publish(false); return
+        }
+        val content = form()
+        val search = field(content, "Filter models", "").apply { setSingleLine() }
+        val notice = TextView(this).apply { text = "Loading models…" }
+        content.addView(notice)
+        val list = android.widget.ListView(this)
+        content.addView(list, LinearLayout.LayoutParams(-1, dp(224)))
+        val modal = AlertDialog.Builder(this)
+            .setTitle(provider.label + " · " + destination.target(null).authority)
+            .setView(content).setNegativeButton("Cancel", null)
+            .setNeutralButton("Settings") { _, _ -> configure() }.create()
+        val call = ProviderModels.Call()
+        composerCatalog = modal
+        fun current() = !closed && !isFinishing && !isDestroyed && composerCatalog === modal &&
+            modal.isShowing && !busy && personalProvider() == provider &&
+            pref(prefix + "key") == sealedKey && pref(prefix + "url") == root
+        modal.setOnDismissListener {
+            call.cancel()
+            if (composerCatalog === modal) composerCatalog = null
+        }
+        modal.show()
+        Thread({
+            val result = try { call.run(destination, key) } catch (_: Exception) { null }
+            runOnUiThread {
+                if (!current()) return@runOnUiThread
+                if (result == null || result.ids.isEmpty()) {
+                    notice.text = "No catalog available. Check the key or enter a model ID in Settings."
+                    return@runOnUiThread
+                }
+                fun filter() {
+                    val query = search.text.toString().trim()
+                    val matches = result.ids.filter { it.contains(query, ignoreCase = true) }
+                    notice.text = (if (result.partial) "Partial list · " else "") + matches.size + " matches"
+                    list.adapter = android.widget.ArrayAdapter(this, android.R.layout.simple_list_item_single_choice, matches)
+                    list.choiceMode = android.widget.ListView.CHOICE_MODE_SINGLE
+                    val selected = matches.indexOf(pref(prefix + "model"))
+                    if (selected >= 0) list.setItemChecked(selected, true)
+                    list.setOnItemClickListener { _, _, position, _ ->
+                        if (current() && position in matches.indices) {
+                            prefs.edit().putString(prefix + "model", matches[position]).apply()
+                            publish(false)
+                        }
+                        modal.dismiss()
+                    }
+                }
+                search.addTextChangedListener(object : android.text.TextWatcher {
+                    override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                    override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) { filter() }
+                    override fun afterTextChanged(s: android.text.Editable?) {}
+                })
+                filter()
+            }
+        }, "omh-composer-catalog").start()
+    }
+
     fun configure(): AlertDialog? {
         if (busy) return null
         val provider = personalProvider() ?: return null
@@ -430,7 +498,7 @@ class MainActivity : Activity() {
             try {
                 val endpoint = fixedBase ?: NativeChatTransport.address(requireNotNull(url).text.toString(), false, BuildConfig.DEBUG).toString()
                 val selectedModel = if (nativeGemini) GeminiWire.model(model.text.toString()) else model.text.toString().trim()
-                require(selectedModel.isNotEmpty() && model.length() <= 256)
+                require(model.length() <= 256)
                 if (token.length() == 0) require(prefs.contains(prefix + "key") && pref(prefix + "url") == endpoint)
                 val edit = prefs.edit().putString(prefix + "url", endpoint).putString(prefix + "model", selectedModel)
                 if (retry != null) edit.putBoolean(prefix + "retry503", retry.isChecked)
@@ -627,7 +695,7 @@ class MainActivity : Activity() {
         val token = try { decrypt(pref(if (runtime) "pairedSecret" else prefix + "key")) }
         catch (_: Exception) { status = "Unable to access saved credentials."; publish(false); return }
         if (root.isEmpty() || model.isEmpty() || token.isEmpty()) {
-            if (runtime) pairRuntime() else configure()
+            if (runtime) pairRuntime() else if (root.isNotEmpty() && token.isNotEmpty()) chooseModel() else configure()
             return
         }
         val retryGemini = !runtime && provider?.id == "gemini" && prefs.getBoolean(prefix + "retry503", false)
@@ -747,6 +815,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         closed = true
+        composerCatalog?.dismiss(); composerCatalog = null
         modelPicker?.close(); modelPicker = null
         generation++
         attachmentGeneration++

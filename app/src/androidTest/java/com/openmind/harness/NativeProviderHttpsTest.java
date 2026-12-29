@@ -499,6 +499,37 @@ public class NativeProviderHttpsTest {
         assertEquals(before.getInt("calls"), after.getInt("calls"));
     }
 
+    private void chooseFromComposer(ActivityScenario<MainActivity> scenario, SSLSocketFactory pinned) throws Exception {
+        JSONObject before = stats(pinned);
+        for (String id : new String[]{"a-different-model", MODEL}) {
+            scenario.onActivity(a -> {
+                View root = a.getWindow().getDecorView();
+                EditText draft = root.findViewWithTag(NativeChatScreen.TAG_COMPOSER);
+                draft.setText("Unsent draft");
+                Button trigger = root.findViewWithTag(NativeChatScreen.TAG_MODEL_PICKER);
+                assertTrue(trigger.isShown());
+                assertSame(root.findViewWithTag(NativeChatScreen.TAG_ATTACHMENT).getParent(),trigger.getParent());
+                assertTrue(trigger.performClick());
+            });
+            assertTrue(androidx.test.uiautomator.UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+                .wait(androidx.test.uiautomator.Until.hasObject(androidx.test.uiautomator.By.text(id)),15000L));
+            androidx.test.espresso.Espresso.onView(androidx.test.espresso.matcher.ViewMatchers.withText(id))
+                .inRoot(androidx.test.espresso.matcher.RootMatchers.isDialog())
+                .perform(androidx.test.espresso.action.ViewActions.click());
+            scenario.onActivity(a -> {
+                View root = a.getWindow().getDecorView();
+                EditText draft = root.findViewWithTag(NativeChatScreen.TAG_COMPOSER);
+                assertEquals("Unsent draft",draft.getText().toString());
+                assertEquals(id,a.prefs.getString("openaimodel",""));
+                assertTrue(((Button)root.findViewWithTag(NativeChatScreen.TAG_MODEL_PICKER)).getText().toString().contains(id));
+                draft.setText("");
+            });
+        }
+        JSONObject after = stats(pinned);
+        assertEquals(before.getInt("catalogs")+2,after.getInt("catalogs"));
+        assertEquals(before.getInt("calls"),after.getInt("calls"));
+    }
+
     @Test public void customProviderFormUsesKeystoreAndRealTlsWithoutForwardingBearer() throws Exception {
         assertTrue(InstrumentationRegistry.getInstrumentation().getTargetContext()
                 .getSharedPreferences("omh",0).edit().clear().commit());
@@ -558,6 +589,7 @@ public class NativeProviderHttpsTest {
                 assertEquals(baseline.getInt("compatCalls")+1, stats(pinned).getInt("compatCalls"));
                 chooseFromCatalog(scenario,pinned,compat);
                 replaceKeyWithoutSaving(scenario,pinned);
+                chooseFromComposer(scenario,pinned);
                 ciphertext=activity(scenario,a -> a.prefs.getString("openaikey",""));
                 seedClipboard(scenario);
                 nativeSend(scenario,INITIAL,true);
