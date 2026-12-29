@@ -1,5 +1,5 @@
 // Bound only by the CI TLS server on loopback; never used by the production app.
-const counts = { catalogs: 0, calls: 0, redirect: 0, unexpected: 0, unauthorized: 0, missingModel: 0, compatCalls: 0, wire: {} };
+const counts = { catalogs: 0, replacements: 0, calls: 0, redirect: 0, unexpected: 0, unauthorized: 0, missingModel: 0, compatCalls: 0, wire: {} };
 const authorized = 'Bearer android-native-provider-fixture-key-not-a-credential';
 const endpoint = '/native-provider/v1/chat/completions';
 const redirect = '/native-provider/redirect/chat/completions';
@@ -27,6 +27,12 @@ export async function tryNativeProviderFixture(req, res) {
   if (!req.url.startsWith('/native-provider/')) return false;
   if (req.method === 'GET' && req.url === '/native-provider/stats') {
     json(res, 200, counts);
+    return true;
+  }
+  if (req.method === 'GET' && req.url === '/native-provider/v1/models' &&
+      req.headers.authorization === 'Bearer replacement-fixture-only' && !req.headers['x-api-key'] && !req.headers.cookie) {
+    counts.replacements++;
+    json(res, 200, {data: [{id: 'second-account-only'}]});
     return true;
   }
   if (req.method === 'GET' && req.url === '/native-provider/v1/models' &&

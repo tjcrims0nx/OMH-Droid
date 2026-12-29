@@ -22,7 +22,9 @@ internal class ProviderModelPicker(
     private var call: ProviderModels.Call? = null
     private var revision = 0
     private var results: List<String> = emptyList()
-    private var pickedModel: String? = null
+    // A restored selection belongs to the saved account just like a popup
+    // choice. A manually entered replacement may precede the new key.
+    private var pickedModel: String? = model.text.toString().takeIf { it.isNotEmpty() }
     private var modal: AlertDialog? = null
     private var closed = false
 

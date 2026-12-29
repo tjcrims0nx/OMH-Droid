@@ -426,7 +426,10 @@ public class NativeProviderHttpsTest {
             assertEquals(savedAddress, endpoint.getText().toString());
             EditText key = field(root, "API key (saved)");
             assertEquals(0, key.length());
+            assertEquals("compatible-fixture", field(root, "Model ID").getText().toString());
             key.setText("discard-on-address-edit");
+            assertEquals("A new key must clear the restored account model before a URL edit", 0,
+                         field(root, "Model ID").length());
             endpoint.setText(BASE);
             assertEquals(0, key.length());
             assertEquals(0, field(root, "Model ID").length());
@@ -455,6 +458,45 @@ public class NativeProviderHttpsTest {
         JSONObject after = stats(pinned);
         assertEquals(before.getInt("catalogs") + 1, after.getInt("catalogs"));
         assertEquals("Catalog lookup cannot generate a reply", before.getInt("calls"), after.getInt("calls"));
+    }
+
+    private void replaceKeyWithoutSaving(ActivityScenario<MainActivity> scenario, SSLSocketFactory pinned)
+            throws Exception {
+        JSONObject before = stats(pinned);
+        AlertDialog dialog = activity(scenario, MainActivity::configure);
+        String title = "Choose a discovered model";
+        until(scenario, a -> visibleExact(dialog.getWindow().getDecorView(), title));
+        scenario.onActivity(a -> {
+            View root = dialog.getWindow().getDecorView();
+            assertEquals(MODEL, field(root, "Model ID").getText().toString());
+            field(root, "API key (saved)").setText("replacement-fixture-only");
+            assertEquals(0, field(root, "Model ID").length());
+            assertFalse("Hide stale results immediately", visibleExact(root, title));
+        });
+        until(scenario, a -> visibleExact(dialog.getWindow().getDecorView(), title));
+        scenario.onActivity(a -> {
+            View root = dialog.getWindow().getDecorView();
+            assertEquals("The new catalog requires explicit selection", 0, field(root, "Model ID").length());
+            java.util.ArrayList<View> matches = new java.util.ArrayList<>();
+            root.findViewsWithText(matches, title, View.FIND_VIEWS_WITH_TEXT);
+            assertEquals(1, matches.size());
+            assertTrue(matches.get(0).performClick());
+        });
+        androidx.test.espresso.Espresso.onView(androidx.test.espresso.matcher.ViewMatchers.withText(MODEL))
+            .inRoot(androidx.test.espresso.matcher.RootMatchers.isDialog())
+            .check(androidx.test.espresso.assertion.ViewAssertions.doesNotExist());
+        androidx.test.espresso.Espresso.onView(androidx.test.espresso.matcher.ViewMatchers.withText("second-account-only"))
+            .inRoot(androidx.test.espresso.matcher.RootMatchers.isDialog())
+            .perform(androidx.test.espresso.action.ViewActions.click());
+        scenario.onActivity(a -> {
+            assertEquals("second-account-only", field(dialog.getWindow().getDecorView(), "Model ID").getText().toString());
+            dialog.getButton(AlertDialog.BUTTON_NEGATIVE).performClick();
+            assertEquals(MODEL, a.prefs.getString("openaimodel", ""));
+        });
+        JSONObject after = stats(pinned);
+        assertEquals(before.getInt("catalogs")+1, after.getInt("catalogs"));
+        assertEquals(before.getInt("replacements")+1, after.getInt("replacements"));
+        assertEquals(before.getInt("calls"), after.getInt("calls"));
     }
 
     @Test public void customProviderFormUsesKeystoreAndRealTlsWithoutForwardingBearer() throws Exception {
@@ -515,6 +557,7 @@ public class NativeProviderHttpsTest {
                 nativeSend(scenario,"Android compatibility recovery",true);
                 assertEquals(baseline.getInt("compatCalls")+1, stats(pinned).getInt("compatCalls"));
                 chooseFromCatalog(scenario,pinned,compat);
+                replaceKeyWithoutSaving(scenario,pinned);
                 ciphertext=activity(scenario,a -> a.prefs.getString("openaikey",""));
                 seedClipboard(scenario);
                 nativeSend(scenario,INITIAL,true);
