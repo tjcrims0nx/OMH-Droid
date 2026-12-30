@@ -257,4 +257,4 @@ jobs:
             python3 tests/exact-apk/verify-instrumentation.py ordinary "$profile/ordinary/instrumentation.txt" "$profile/ordinary/TEST-gate.xml"
             python3 tests/exact-apk/verify-instrumentation.py termux "$profile/termux/instrumentation.txt" "$profile/termux/TEST-gate.xml"
           done
-          printf '%s\n' 'Same build-job APKs, phone 35+1, tablet 35+1, no replacement, failures, or skips.' >> "$GITHUB_STEP_SUMMARY"
+          printf '%s\n' 'Same build-job APKs, phone 39+1, tablet 39+1, no replacement, failures, or skips.' >> "$GITHUB_STEP_SUMMARY"

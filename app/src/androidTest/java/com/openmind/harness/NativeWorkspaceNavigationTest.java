@@ -54,9 +54,21 @@ public final class NativeWorkspaceNavigationTest {
 
     /** Observe the actual Activity draw traversal, not a manually created screen or sleep. */
     @Test public void startupStatusTerminalPaintsBeforeRestoredNativeWorkspace() throws Exception {
+        int launcherIcon = context.getPackageManager().getApplicationInfo(context.getPackageName(), 0).icon;
+        assertNotEquals("The launcher must not fall back to Android's generic app icon", 0, launcherIcon);
+        try (java.io.InputStream launcher = context.getResources().openRawResource(launcherIcon);
+             java.io.InputStream artwork = context.getAssets().open("brand/openmind-harness-mark.webp")) {
+            android.graphics.Bitmap icon = android.graphics.BitmapFactory.decodeStream(launcher);
+            android.graphics.Bitmap original = android.graphics.BitmapFactory.decodeStream(artwork);
+            assertNotNull(icon);
+            assertNotNull(original);
+            assertTrue("Use the existing OpenMind mark unchanged", icon.sameAs(original));
+        }
         JSONArray thread = new JSONArray().put(new JSONObject().put("role", "user").put("content", SAVED));
+        final String other = "Different local history fixture";
+        JSONArray second = new JSONArray().put(new JSONObject().put("role", "user").put("content", other));
         assertTrue(context.getSharedPreferences("omh", Context.MODE_PRIVATE).edit()
-                .putString("nativeChatThreads", new JSONArray().put(thread).toString()).commit());
+                .putString("nativeChatThreads", new JSONArray().put(thread).put(second).toString()).commit());
         Application app = (Application) context.getApplicationContext();
         AtomicReference<String> firstDraw = new AtomicReference<>();
         CountDownLatch observed = new CountDownLatch(1);
@@ -111,6 +123,43 @@ public final class NativeWorkspaceNavigationTest {
             });
             assertFalse(device.hasObject(By.text("Start Workspace")));
             capture("native-restored-after-startup");
+            // Enter the actual history surface. On phones it lives in navigation; on tablets in the sidebar.
+            if (visible(scenario, NativeChatScreen.TAG_SIDEBAR)) {
+                tap(scenario, NativeChatScreen.TAG_SIDEBAR, "Search chats");
+            } else {
+                tap(scenario, NativeChatScreen.TAG_MENU);
+                click("Search chats");
+            }
+            require(By.text("Chat history"));
+            UiObject2 search = require(By.clazz("android.widget.EditText"));
+            search.setText("does-not-exist-in-either-history");
+            require(By.text("No matching chats"));
+            search.setText("restored native");
+            androidx.test.espresso.Espresso.closeSoftKeyboard();
+            UiObject2 list = require(By.clazz("android.widget.ListView"));
+            UiObject2 found = list.wait(Until.findObject(By.text(SAVED)), WAIT_MS);
+            assertNotNull("Positive match on real history row", found);
+            assertNull("Unrelated chat excluded", list.findObject(By.text(other)));
+            found.longClick();
+            require(By.text("★ " + SAVED)).click();
+            assertTrue(device.wait(Until.gone(By.text("Chat history")), WAIT_MS));
+            final String prior = context.getSharedPreferences("omh", Context.MODE_PRIVATE)
+                    .getString("nativeChatThreads", "");
+            scenario.onActivity(a -> {
+                View root = a.getWindow().getDecorView();
+                android.widget.EditText draft = root.findViewWithTag(NativeChatScreen.TAG_COMPOSER);
+                View edit = visibleText(root.findViewWithTag(NativeChatScreen.TAG_HISTORY), "Edit as draft");
+                assertNotNull("Visible edit action on the user message", edit);
+                assertTrue(edit.performClick());
+                assertEquals(SAVED, draft.getText().toString());
+                draft.setText("Keep my own draft");
+                assertTrue(edit.performClick());
+                assertEquals("Keep my own draft", draft.getText().toString());
+                assertNotNull("Existing draft is protected", draft.getError());
+                assertFalse("Editing must not send", a.busy);
+                assertEquals(prior, a.prefs.getString("nativeChatThreads", ""));
+                assertTrue(a.prefs.getStringSet("pinnedChats", java.util.Collections.emptySet()).contains("0"));
+            });
         } finally {
             instrumentation.runOnMainSync(() -> app.unregisterActivityLifecycleCallbacks(lifecycle));
         }
@@ -205,11 +254,13 @@ public final class NativeWorkspaceNavigationTest {
             openSettings(scenario);
             click("Pair native chat runtime");
             require(By.text("Connect only to your own trusted Harness. Provider keys stay separate."));
+            runtimeTokenDoesNotFollowAddress("Trusted HTTPS origin", "Runtime access token");
             require(By.text(Pattern.compile("Connect", Pattern.CASE_INSENSITIVE)));
             click("Cancel");
 
             openSettings(scenario);
             click("Runtime discovery");
+            runtimeTokenDoesNotFollowAddress("HTTPS runtime address", "Discovery token");
             // The list row and dialog title share a label; check a unique control.
             require(By.text(Pattern.compile("Check", Pattern.CASE_INSENSITIVE)));
             click("Close");
@@ -273,6 +324,20 @@ public final class NativeWorkspaceNavigationTest {
             click("Close");
             require(By.desc("Navigation menu"));
         }
+    }
+
+    // Use the real dialogs without establishing a connection or transmitting a credential.
+    private void runtimeTokenDoesNotFollowAddress(String addressHint, String tokenHint) {
+        androidx.test.espresso.ViewInteraction address = androidx.test.espresso.Espresso.onView(
+            androidx.test.espresso.matcher.ViewMatchers.withHint(addressHint));
+        androidx.test.espresso.ViewInteraction token = androidx.test.espresso.Espresso.onView(
+            androidx.test.espresso.matcher.ViewMatchers.withHint(tokenHint));
+        address.perform(androidx.test.espresso.action.ViewActions.replaceText("https://first.invalid"));
+        token.perform(androidx.test.espresso.action.ViewActions.replaceText("fixture-only"));
+        address.perform(androidx.test.espresso.action.ViewActions.replaceText("https://second.invalid"),
+            androidx.test.espresso.action.ViewActions.closeSoftKeyboard());
+        token.check(androidx.test.espresso.assertion.ViewAssertions.matches(
+            androidx.test.espresso.matcher.ViewMatchers.withText("")));
     }
 
     private void openSettings(ActivityScenario<MainActivity> scenario) {

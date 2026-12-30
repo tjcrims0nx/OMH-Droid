@@ -23,7 +23,7 @@ installed base APKs before and after ordinary acceptance, then again after the
 genuine F-Droid Termux interaction. The final job requires all six on-device
 phase manifests to match the original manifests.
 
-The existing exact 35 ordinary tests run via [AndroidJUnitRunner's documented class exclusion](https://developer.android.com/reference/androidx/test/runner/AndroidJUnitRunner).
+The existing exact 39 ordinary tests run via [AndroidJUnitRunner's documented class exclusion](https://developer.android.com/reference/androidx/test/runner/AndroidJUnitRunner).
 The genuine, signed Termux interaction runs as one additional explicit test.
 Both runs use the same application and instrumentation bytes. The strict parser
 rejects missing, failed, skipped, duplicated, or truncated test events; actual

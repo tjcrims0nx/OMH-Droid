@@ -127,4 +127,4 @@ timeout --kill-after=10s 5m "${ADB[@]}" shell am instrument -w -r -e class "$ter
   | tr -d '\r' | tee "$evidence/termux/instrumentation.txt"
 python3 tests/exact-apk/verify-instrumentation.py termux "$evidence/termux/instrumentation.txt" "$evidence/termux/TEST-termux.xml"
 verify_installed after-termux
-printf '%s\n' 'exact-apk: 35 ordinary + 1 installed Termux test; same build-job APK bytes' > "$evidence/status.txt"
+printf '%s\n' 'exact-apk: 39 ordinary + 1 installed Termux test; same build-job APK bytes' > "$evidence/status.txt"

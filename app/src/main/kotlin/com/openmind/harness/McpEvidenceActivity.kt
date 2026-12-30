@@ -38,6 +38,18 @@ class McpEvidenceActivity : Activity() {
     @JvmField var fixtureClient: ClientFactory? = null
     @JvmField var dialog: AlertDialog? = null
     @Volatile private var client: McpDiscoveryClient? = null
+    private lateinit var credential: EditText
+    private lateinit var activityLog: TextView
+    private val events = ArrayDeque<String>()
+    private enum class Event { Connected, Denied, Approved, Completed, Failed, Disconnected }
+    private fun record(event: Event, tool: String? = null) {
+        val label = TOOLS.firstOrNull { it.id == tool }?.title
+        val time = android.text.format.DateFormat.getTimeFormat(this).format(java.util.Date())
+        events.addFirst("$time · " + event.name + (label?.let { " · $it" } ?: ""))
+        if (events.size > 30) events.removeLast()
+        activityLog.text = events.joinToString("\n")
+    }
+
     private lateinit var endpoint: EditText
     private lateinit var connectButton: Button
     private lateinit var disconnectButton: Button
@@ -69,6 +81,19 @@ class McpEvidenceActivity : Activity() {
             hint = "MCP HTTPS endpoint"
         }
         form.addView(endpoint)
+        credential = EditText(this).apply {
+            hint = "Bridge bearer token (session only)"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            isSaveEnabled = false
+            importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_NO
+            setSingleLine(true)
+        }
+        form.addView(credential)
+        endpoint.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) { credential.text.clear() }
+            override fun afterTextChanged(s: android.text.Editable?) {}
+        })
         connectButton = button(form, "Connect", ::connect)
         disconnectButton = button(form, "Disconnect") {
             disconnect()
@@ -78,6 +103,8 @@ class McpEvidenceActivity : Activity() {
         tools = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         form.addView(tools)
         result = label(form, "").apply { setTextIsSelectable(true) }
+        label(form, "Activity this session")
+        activityLog = label(form, "")
         controls()
     }
 
@@ -95,6 +122,7 @@ class McpEvidenceActivity : Activity() {
 
     private fun controls() {
         endpoint.isEnabled = client == null
+        credential.isEnabled = client == null
         connectButton.isEnabled = client == null
         disconnectButton.isEnabled = client != null
         for (i in 0 until tools.childCount) tools.getChildAt(i).isEnabled = !busy
@@ -113,7 +141,13 @@ class McpEvidenceActivity : Activity() {
             ) throw IllegalArgumentException()
             url = uri.toURL()
             val factory = if (BuildConfig.DEBUG) fixtureClient else null
-            next = factory?.create(url) ?: McpDiscoveryClient(url)
+            val token = credential.text.toString().takeIf { it.isNotEmpty() }
+            if (token != null && (token.length > 4096 || !token.matches(Regex("[A-Za-z0-9._~+/-]+=*")))) {
+                credential.error = "Enter a valid bearer token."
+                return
+            }
+            next = factory?.create(url) ?: McpDiscoveryClient(url, bearer = token)
+            credential.text.clear()
         } catch (_: Exception) {
             endpoint.error = "Enter an HTTPS endpoint without credentials, a query or a fragment."
             return
@@ -131,6 +165,7 @@ class McpEvidenceActivity : Activity() {
                     for (tool in TOOLS) if (tool.id in names) button(tools, tool.title) { arguments(next, url, tool) }
                     busy = false
                     controls()
+                    record(Event.Connected)
                     status.text = if (names.isEmpty()) "No supported evidence tools. Disconnect to try another endpoint."
                         else "Connected. Choose a read-only tool."
                 }
@@ -138,7 +173,8 @@ class McpEvidenceActivity : Activity() {
                 runOnUiThread {
                     if (client !== next) return@runOnUiThread
                     disconnect()
-                    status.text = "Could not discover tools. Check the endpoint and its HTTPS certificate."
+                    record(Event.Failed)
+                    status.text = "Could not discover tools. Check the endpoint, token and certificate."
                 }
             }
         }
@@ -192,7 +228,8 @@ class McpEvidenceActivity : Activity() {
         val arguments = values.toString()
         val prompt = AlertDialog.Builder(this).setTitle("Approve one read-only MCP call?")
             .setMessage("Endpoint: $destination\nTool: $name\nArguments: $arguments")
-            .setNegativeButton("Cancel", null)
+            .setNegativeButton("Cancel") { _, _ -> record(Event.Denied, name) }
+            .setOnCancelListener { record(Event.Denied, name) }
             .setPositiveButton("Approve once") { _, _ -> runTool(current, destination, name, values, arguments) }
             .create()
         dialog = prompt
@@ -205,6 +242,7 @@ class McpEvidenceActivity : Activity() {
         if (client !== current || busy) return
         busy = true
         result.text = ""
+        record(Event.Approved, name)
         status.text = "Running approved tool…"
         controls()
         worker.execute {
@@ -228,6 +266,7 @@ class McpEvidenceActivity : Activity() {
                     if (client !== current) return@runOnUiThread
                     busy = false
                     controls()
+                    record(Event.Completed, name)
                     status.text = "Tool completed."
                     result.text = if (text.isEmpty()) "No text result." else text.toString()
                 }
@@ -235,6 +274,7 @@ class McpEvidenceActivity : Activity() {
                 runOnUiThread {
                     if (client !== current) return@runOnUiThread
                     disconnect()
+                    record(Event.Failed, name)
                     status.text = "Tool failed. Reconnect to try again; no call was retried."
                 }
             }
@@ -244,7 +284,9 @@ class McpEvidenceActivity : Activity() {
     private fun disconnect() {
         dialog?.dismiss()
         dialog = null
+        credential.text.clear()
         val previous = client
+        if (previous != null) record(Event.Disconnected)
         client = null
         busy = false
         tools.removeAllViews()

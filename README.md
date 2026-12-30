@@ -65,9 +65,13 @@ OpenUI dashboard, use HTTPS and connect with its dashboard token when prompted.
 The harness supplies the models and streams the components. Native provider
 credentials stay in Android Keystore. Debug builds also accept adb-reversed localhost HTTP.
 
+### Finding chats and models
+
+Settings → Saved profiles switches between the configured provider slots, including the two custom protocol slots. Hold a row in the chat model picker to favorite it. The star and clock mark favorites and recent choices, limited to IDs returned in the current catalog. Replacing a key or removing a profile clears that slot’s ordering. Search chats looks through message text. Hold a result to pin it in that list. Edit as draft copies earlier text into an empty composer without sending.
+
 ### MCP evidence
 
-On this integration branch, use **Settings → MCP evidence** to discover read-only evidence tools at a trusted HTTPS endpoint. Every tool call requires a fresh native operator approval of the endpoint, tool name and arguments. Canceling does not execute the call. Leaving the panel disconnects the session. Authenticated production evidence endpoints and credential storage are not yet implemented.
+On this integration branch, use **Settings → MCP evidence** to discover read-only evidence tools at a trusted HTTPS endpoint. Every tool call requires a fresh native operator approval of the endpoint, tool name and arguments. Canceling does not execute the call. Leaving the panel disconnects the session. For authenticated HTTPS endpoints enter a bearer token after typing the address. The token is session-only. A 30-entry activity list shows the time, action and allowlisted tool title without arguments or results.
 
 The obsolete device MCP screen and remote-tool forwarding are retired. Device-local status and provider-configuration tools remain covered by transport-level regression tests; the app does not currently expose a control for starting that server. The authenticated Harness transport contract is tested separately, and is not a substitute for the native evidence approval gate.
 

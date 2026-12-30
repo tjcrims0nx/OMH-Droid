@@ -29,6 +29,20 @@ public final class NativeProviderModelsCheck {
     static String row(String id) {return "{\"data\":[{\"id\":\"" + id + "\"}]}";}
     static final String GEM="{\"models\":[{\"name\":\"models/gemini-good\",\"supportedGenerationMethods\":[\"generateContent\"]},{\"name\":\"models/gemini-embed\",\"supportedGenerationMethods\":[\"embedContent\"]},{\"name\":\"models/../../bad\",\"supportedGenerationMethods\":[\"generateContent\"]}]}";
     static void run() throws Exception {
+        var choices = WorkspaceChoices.INSTANCE;
+        var available = List.of("alpha", "beta", "gamma", "delta");
+        var favorites = Set.of("gamma", "wrong-account");
+        var recent = List.of("beta", "other-account");
+        ok(choices.models(available, favorites, recent, "").equals(List.of("gamma", "beta", "alpha", "delta")));
+        ok(choices.models(available, favorites, recent, "BETA").equals(List.of("beta")));
+        ok(choices.models(List.of("other"), favorites, recent, "wrong").isEmpty());
+        ok(choices.recent(choices.select(List.of("a", "b", "c", "d", "e"), "c"))
+                .equals(List.of("c", "a", "b", "d", "e")));
+        ok(choices.recent("bad data").isEmpty());
+        var chats = new org.json.JSONArray("[[{\"content\":\"First\"},{\"content\":\"find me\"}],[{\"content\":\"Other\"}],[{\"content\":\"Last\"}]]");
+        ok(choices.chats(chats, Set.of("0"), "").equals(List.of(0, 2, 1)));
+        ok(choices.chats(chats, Set.of("2"), "FIND ME").equals(List.of(0)));
+        ok(choices.chats(chats, Set.of(), "unknown").isEmpty());
         for (ProviderModels.Site s:ProviderModels.Site.values()) {
             String id=s.name().toLowerCase(Locale.ROOT);
             PersonalProvider p=provider(id);

@@ -78,7 +78,8 @@ internal class ProviderModelPicker(
             if (model.text.toString() == pickedModel) model.setText("")
             pickedModel = null
             reset()
-            if (credential.length() > 0) schedule(850)
+            // Clearing a temporary replacement restores only the exact saved account.
+            schedule(850)
         }
         if (uriField != null) watch(uriField) {
             // A newly typed key or a model from the old URI must not follow an address edit.
@@ -86,6 +87,7 @@ internal class ProviderModelPicker(
             pickedModel = null
             if (model.length() > 0) model.setText("")
             reset()
+            schedule(850)
         }
         reset()
         schedule(300)

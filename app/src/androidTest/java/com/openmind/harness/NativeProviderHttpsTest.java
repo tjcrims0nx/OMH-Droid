@@ -35,6 +35,16 @@ import javax.net.ssl.SSLSocketFactory;
 import javax.net.ssl.TrustManagerFactory;
 
 import static org.junit.Assert.*;
+import static androidx.test.espresso.Espresso.onData;
+import static androidx.test.espresso.Espresso.onView;
+import static androidx.test.espresso.action.ViewActions.click;
+import static androidx.test.espresso.action.ViewActions.longClick;
+import static androidx.test.espresso.assertion.ViewAssertions.matches;
+import static androidx.test.espresso.matcher.RootMatchers.isDialog;
+import static androidx.test.espresso.matcher.ViewMatchers.isDisplayed;
+import static androidx.test.espresso.matcher.ViewMatchers.withContentDescription;
+import static androidx.test.espresso.matcher.ViewMatchers.withText;
+import static org.hamcrest.Matchers.equalTo;
 
 /** Real Android Activity, native provider settings, KeyStore and socket-backed TLS. */
 @RunWith(AndroidJUnit4.class)
@@ -246,6 +256,22 @@ public class NativeProviderHttpsTest {
                 assertEquals("Remove isolates provider credentials",!"gemini".equals(p.getId()),a.prefs.contains(p.getPrefix()+"key"));
             a.selectProvider(0);
         });
+    }
+
+    private static void verifySavedProfileSwitch(ActivityScenario<MainActivity> scenario) {
+        boolean drawer = activity(scenario, a -> !a.getWindow().getDecorView()
+                .findViewWithTag(NativeChatScreen.TAG_SETTINGS).isShown());
+        scenario.onActivity(a -> {
+            View root = a.getWindow().getDecorView();
+            View trigger = root.findViewWithTag(drawer ? NativeChatScreen.TAG_MENU : NativeChatScreen.TAG_SETTINGS);
+            assertTrue(trigger.isShown() && trigger.performClick());
+        });
+        if (drawer) onData(equalTo("Settings")).inRoot(isDialog()).perform(click());
+        onData(equalTo("Saved profiles")).inRoot(isDialog()).perform(click());
+        onData(equalTo("OpenAI · ci-openai")).inRoot(isDialog()).perform(click());
+        awaitProfile(scenario, "OpenAI");
+        assertEquals("openai", activity(scenario, a -> a.prefs.getString("selectedPersonalId", "")));
+        scenario.onActivity(a -> a.selectProvider(0));
     }
 
     private static void awaitProfile(ActivityScenario<MainActivity> scenario,String label) {
@@ -489,12 +515,33 @@ public class NativeProviderHttpsTest {
             .inRoot(androidx.test.espresso.matcher.RootMatchers.isDialog())
             .perform(androidx.test.espresso.action.ViewActions.click());
         scenario.onActivity(a -> {
-            assertEquals("second-account-only", field(dialog.getWindow().getDecorView(), "Model ID").getText().toString());
+            View root = dialog.getWindow().getDecorView();
+            assertEquals("second-account-only", field(root, "Model ID").getText().toString());
+            field(root, "API key (saved)").setText("");
+            assertEquals(0, field(root, "Model ID").length());
+            assertFalse("Immediately invalidate the second account", visibleExact(root, title));
+        });
+        until(scenario, a -> visibleExact(dialog.getWindow().getDecorView(), title));
+        scenario.onActivity(a -> {
+            View root = dialog.getWindow().getDecorView();
+            java.util.ArrayList<View> matches = new java.util.ArrayList<>();
+            root.findViewsWithText(matches, title, View.FIND_VIEWS_WITH_TEXT);
+            assertEquals(1, matches.size());
+            assertTrue(matches.get(0).performClick());
+        });
+        androidx.test.espresso.Espresso.onView(androidx.test.espresso.matcher.ViewMatchers.withText("second-account-only"))
+            .inRoot(androidx.test.espresso.matcher.RootMatchers.isDialog())
+            .check(androidx.test.espresso.assertion.ViewAssertions.doesNotExist());
+        androidx.test.espresso.Espresso.onView(androidx.test.espresso.matcher.ViewMatchers.withText(MODEL))
+            .inRoot(androidx.test.espresso.matcher.RootMatchers.isDialog())
+            .perform(androidx.test.espresso.action.ViewActions.click());
+        scenario.onActivity(a -> {
+            assertEquals(MODEL, field(dialog.getWindow().getDecorView(), "Model ID").getText().toString());
             dialog.getButton(AlertDialog.BUTTON_NEGATIVE).performClick();
             assertEquals(MODEL, a.prefs.getString("openaimodel", ""));
         });
         JSONObject after = stats(pinned);
-        assertEquals(before.getInt("catalogs")+1, after.getInt("catalogs"));
+        assertEquals(before.getInt("catalogs")+2, after.getInt("catalogs"));
         assertEquals(before.getInt("replacements")+1, after.getInt("replacements"));
         assertEquals(before.getInt("calls"), after.getInt("calls"));
     }
@@ -513,6 +560,15 @@ public class NativeProviderHttpsTest {
             });
             assertTrue(androidx.test.uiautomator.UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
                 .wait(androidx.test.uiautomator.Until.hasObject(androidx.test.uiautomator.By.text(id)),15000L));
+            String alt = "a-different-model";
+            if (id.equals(alt)) {
+                onView(withText(alt)).inRoot(isDialog()).perform(longClick());
+                onView(withContentDescription("Favorite, " + alt)).inRoot(isDialog()).check(matches(isDisplayed()));
+            } else {
+                // Reopening the picker must preserve the star. Unstarring exposes the recent marker.
+                onView(withContentDescription("Favorite, " + alt)).inRoot(isDialog()).perform(longClick());
+                onView(withContentDescription("Recent, " + alt)).inRoot(isDialog()).check(matches(isDisplayed()));
+            }
             androidx.test.espresso.Espresso.onView(androidx.test.espresso.matcher.ViewMatchers.withText(id))
                 .inRoot(androidx.test.espresso.matcher.RootMatchers.isDialog())
                 .perform(androidx.test.espresso.action.ViewActions.click());
@@ -542,6 +598,7 @@ public class NativeProviderHttpsTest {
                 until(scenario,a -> a.getWindow().getDecorView().findViewWithTag(NativeChatScreen.TAG_SEND)!=null);
                 awaitProfile(scenario,"OpenAI-compatible");
                 verifyNamedPresets(scenario);
+                verifySavedProfileSwitch(scenario);
                 verifySelectionMigration(scenario);
                 form(scenario,"https://username@127.0.0.1:18443/native-provider/v1",KEY,null,false);
                 assertFalse(activity(scenario,a -> a.prefs.contains("openaikey")));
@@ -621,6 +678,119 @@ public class NativeProviderHttpsTest {
         } finally {
             HttpsURLConnection.setDefaultSSLSocketFactory(previous);
             InstrumentationRegistry.getInstrumentation().getTargetContext().getSharedPreferences("omh",0).edit().clear().commit();
+        }
+    }
+
+    /** Real local TLS only, exact source and later history checked by the dedicated fixture. */
+    @Test public void stagedSourceRequiresConsentAndIsExcludedFromLaterChat() throws Exception {
+        NativeLocalCodingWorkspaceTest.requireDisposable();
+        final String project=NativeLocalCodingWorkspaceTest.uniqueProject();
+        final String source="  {\"value\":1}\n", reply="{\"value\":2}\n";
+        final String priorQuestion="Workspace ordinary prior question", priorAnswer="Workspace ordinary prior answer";
+        final String followup="Workspace ordinary follow-up";
+        android.content.SharedPreferences prefs=InstrumentationRegistry.getInstrumentation().getTargetContext().getSharedPreferences("omh",0);
+        org.json.JSONArray seed=new org.json.JSONArray()
+                .put(new JSONObject().put("role","user").put("content",priorQuestion))
+                .put(new JSONObject().put("role","assistant").put("content",priorAnswer));
+        assertTrue(prefs.edit().clear().putString("history",seed.toString())
+                .putString("nativeChatThreads",new org.json.JSONArray().put(seed).toString()).commit());
+        SSLSocketFactory pinned=fixture(),previous=HttpsURLConnection.getDefaultSSLSocketFactory();
+        JSONObject baseline=stats(pinned);
+        try {
+            HttpsURLConnection.setDefaultSSLSocketFactory(pinned);
+            try(ActivityScenario<MainActivity> scenario=ActivityScenario.launch(MainActivity.class);
+                NativeLocalCodingWorkspaceTest.Visit visit=new NativeLocalCodingWorkspaceTest.Visit()){
+                awaitProfile(scenario,"OpenAI-compatible");
+                until(scenario,a->a.history.toString().contains(priorQuestion));
+                form(scenario,BASE,KEY,null,true);
+                android.app.Activity local=visit.open(scenario);
+                NativeLocalCodingWorkspaceTest.createProject(local,project);
+                NativeLocalCodingWorkspaceTest.createFile(local,"source.txt");
+                NativeLocalCodingWorkspaceTest.apply(local,source);
+                NativeLocalCodingWorkspaceTest.ui(local,a->{
+                    NativeLocalCodingWorkspaceTest.editor(a).setSelection(0,source.length());return null;
+                });
+                NativeLocalCodingWorkspaceTest.press(local,"Stage selected text in chat");
+                NativeLocalCodingWorkspaceTest.dialogButton("Stage selection");
+                until(scenario,a->{
+                    EditText e=a.getWindow().getDecorView().findViewWithTag(NativeChatScreen.TAG_COMPOSER);
+                    return e!=null&&source.contentEquals(e.getText())&&a.hasWindowFocus();
+                });
+                assertEquals(baseline.getInt("workspaceCalls"),stats(pinned).getInt("workspaceCalls"));
+                scenario.onActivity(a->{
+                    View send=a.getWindow().getDecorView().findViewWithTag(NativeChatScreen.TAG_SEND);
+                    assertNotNull(send);assertTrue(send.isEnabled()&&send.performClick());
+                });
+                onView(withText("Send selected workspace source?")).inRoot(isDialog()).check(matches(isDisplayed()));
+                onView(withText(org.hamcrest.Matchers.containsString(BASE+"/chat/completions"))).inRoot(isDialog()).check(matches(isDisplayed()));
+                assertEquals(baseline.getInt("workspaceCalls"),stats(pinned).getInt("workspaceCalls"));
+                NativeLocalCodingWorkspaceTest.dialogButton("Cancel");
+                assertFalse(activity(scenario,a->a.busy));
+                assertEquals(baseline.getInt("workspaceCalls"),stats(pinned).getInt("workspaceCalls"));
+                assertEquals(source,activity(scenario,a->{
+                    EditText e=a.getWindow().getDecorView().findViewWithTag(NativeChatScreen.TAG_COMPOSER);
+                    return e.getText().toString();
+                }));
+                scenario.onActivity(a->assertTrue(a.getWindow().getDecorView().findViewWithTag(NativeChatScreen.TAG_SEND).performClick()));
+                NativeLocalCodingWorkspaceTest.dialogButton("Send");
+                until(scenario,a->!a.busy&&"completed".equals(a.phase));
+                assertEquals(baseline.getInt("workspaceCalls")+1,stats(pinned).getInt("workspaceCalls"));
+                scenario.onActivity(a->{
+                    assertEquals(reply,a.history.optJSONObject(a.history.length()-1).optString("content"));
+                    assertTrue(a.history.optJSONObject(a.history.length()-1).optBoolean("workspaceLocalOnly"));
+                    assertEquals(source,a.history.optJSONObject(a.history.length()-2).optString("content"));
+                    assertTrue(a.history.optJSONObject(a.history.length()-2).optBoolean("workspaceLocalOnly"));
+                    for(String key:new String[]{"history","nativeChatThreads"}){
+                        String saved=a.prefs.getString(key,"");
+                        assertTrue(saved.contains(priorQuestion));
+                        assertFalse(saved.contains("value"));
+                    }
+                });
+                seedClipboard(scenario);
+                scenario.onActivity(a->{
+                    Button copy=replyCopyFor(a.getWindow().getDecorView(),reply);
+                    assertNotNull("Copy belongs to exact source reply",copy);
+                    copy.requestRectangleOnScreen(new android.graphics.Rect(0,0,copy.getWidth(),copy.getHeight()),true);
+                    android.graphics.Rect bounds=new android.graphics.Rect();
+                    assertTrue("Completed source reply Copy is actually visible",
+                        copy.isShown()&&copy.getGlobalVisibleRect(bounds)&&!bounds.isEmpty());
+                    assertTrue(copy.performClick());
+                    assertClipboardText(clipboard(a).getPrimaryClip(),reply);
+                });
+                android.app.Activity reopened=visit.open(scenario);
+                NativeLocalCodingWorkspaceTest.press(reopened,"Projects");
+                onView(withText(project)).inRoot(isDialog()).perform(click());
+                NativeLocalCodingWorkspaceTest.press(reopened,"source.txt");
+                NativeLocalCodingWorkspaceTest.press(reopened,"Paste replacement");
+                NativeLocalCodingWorkspaceTest.dialogButton("Stage draft");
+                assertEquals(reply,NativeLocalCodingWorkspaceTest.draft(reopened));
+                assertEquals(source,NativeLocalCodingWorkspaceTest.saved(project,"source.txt"));
+                NativeLocalCodingWorkspaceTest.press(reopened,"Review & apply");
+                NativeLocalCodingWorkspaceTest.dialogButton("Reject");
+                assertEquals(source,NativeLocalCodingWorkspaceTest.saved(project,"source.txt"));
+                NativeLocalCodingWorkspaceTest.press(reopened,"Review & apply");
+                NativeLocalCodingWorkspaceTest.dialogButton("Apply");
+                assertEquals(reply,NativeLocalCodingWorkspaceTest.saved(project,"source.txt"));
+                NativeLocalCodingWorkspaceTest.press(reopened,"Close");
+                until(scenario,MainActivity::hasWindowFocus);
+                nativeSend(scenario,followup,true);
+                JSONObject after=stats(pinned);
+                assertEquals("Source must not be retried or forwarded",baseline.getInt("workspaceCalls")+1,after.getInt("workspaceCalls"));
+                assertEquals(baseline.getInt("workspaceFollowups")+1,after.getInt("workspaceFollowups"));
+                assertEquals("Only the two expected synthetic requests",baseline.getInt("unexpected"),after.getInt("unexpected"));
+                scenario.onActivity(a->{
+                    for(String key:new String[]{"history","nativeChatThreads"}){
+                        String saved=a.prefs.getString(key,"");
+                        assertFalse(saved.contains("value"));
+                        assertTrue(saved.contains(priorQuestion)&&saved.contains(followup));
+                    }
+                    clipboard(a).setPrimaryClip(ClipData.newPlainText("CI",COPY_SENTINEL));
+                });
+            }
+        } finally {
+            HttpsURLConnection.setDefaultSSLSocketFactory(previous);
+            NativeLocalCodingWorkspaceTest.deleteOwnFixture(project);
+            prefs.edit().clear().commit();
         }
     }
 }

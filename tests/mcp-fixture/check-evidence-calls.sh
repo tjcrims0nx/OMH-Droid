@@ -10,8 +10,9 @@ for mode in evidence-json evidence-sse; do
     printf 'evidence call /%s %s\n' "$mode" "$tool"
   done
 done
-# The evidence screen approves one status call and cancels the other prompts.
-printf '%s\n' 'evidence call /evidence-json omjb_status'
+# The mounted unauthenticated and authenticated screens each approve one status call.
+# Canceled approvals, rejected credentials, recreation and discovery add no calls.
+printf '%s\n' 'evidence call /evidence-json omjb_status' 'evidence call /evidence-auth-json omjb_status'
 } | LC_ALL=C sort > "$expected"
 grep '^evidence call ' "$1" | LC_ALL=C sort > "$actual"
 diff -u "$expected" "$actual"

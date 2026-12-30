@@ -39,9 +39,10 @@ bad = (
     normal[:14]+normal,
     normal+["INSTRUMENTATION_CODE: -1"],
     normal[:14]+["INSTRUMENTATION_RESULT: shortMsg=Process crashed"]+normal[14:],
-    [line.replace("numtests=35", "numtests=34") for line in normal],
+    [line.replace("numtests=39", "numtests=38") for line in normal],
     [line.replace("AndroidJUnitRunner", "different") for line in normal],
     events(tests[:-1]+[termux]),
+    events(tests[:-1]),
 )
 for candidate in bad:
     try:

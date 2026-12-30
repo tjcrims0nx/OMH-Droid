@@ -13,6 +13,7 @@ permissions:
   contents: read
 jobs:
   build:
+    timeout-minutes: 45
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4, observed run 52002969852
@@ -81,6 +82,7 @@ jobs:
         if: always()
         with:
           name: OMH-Android-debug
+          retention-days: 1
           if-no-files-found: warn
           path: |
             app/build/outputs/apk/debug/app-debug.apk
@@ -88,6 +90,7 @@ jobs:
 
   phone:
     needs: build
+    timeout-minutes: 45
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4, observed run 52002969852
@@ -150,11 +153,13 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4, observed run 52002969852
         with:
           name: android-phone-smoke-test
+          retention-days: 1
           if-no-files-found: error
           path: exact-evidence/
 
   tablet:
     needs: build
+    timeout-minutes: 45
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4, observed run 52002969852
@@ -217,5 +222,6 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4, observed run 52002969852
         with:
           name: android-tablet-smoke-test
+          retention-days: 1
           if-no-files-found: error
           path: exact-evidence/

@@ -141,6 +141,7 @@ class NativeChatScreen(private val activity: Activity, private val actions: Acti
     private var lastPartial = ""
     private var lastPhase = ""
     private var lastMessageCount = 0
+    private var workspaceSourceDraft = false
     private var ready = false
     private var busy = false
     private var runtimeSelected = false
@@ -373,7 +374,10 @@ class NativeChatScreen(private val activity: Activity, private val actions: Acti
             setHintTextColor(MUTED)
             hint = "Message OpenMind Harness…"
             setBackgroundColor(android.graphics.Color.TRANSPARENT)
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            isSaveEnabled = false
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+            imeOptions = android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
             maxLines = 4
             minHeight = dp(48)
             filters = arrayOf(InputFilter.LengthFilter(10000))
@@ -401,7 +405,7 @@ class NativeChatScreen(private val activity: Activity, private val actions: Acti
         draft.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) { refreshControls() }
-            override fun afterTextChanged(s: Editable?) {}
+            override fun afterTextChanged(s: Editable?) { if (s.isNullOrEmpty()) workspaceSourceDraft = false }
         })
         startup = label("OpenMind Harness\n› Restoring local workspace…", 15, INK).apply {
             tag = TAG_STARTUP
@@ -417,6 +421,19 @@ class NativeChatScreen(private val activity: Activity, private val actions: Acti
     }
 
     fun view(): View = root
+
+    fun stageWorkspaceSelection(text: String): Boolean {
+        if (!ready || busy || draft.text.isNotEmpty() || attachments.childCount != 0 || text.isBlank() || text.length > 5000) return false
+        draft.setText(text)
+        if (draft.text.toString() != text) { draft.setText(""); return false }
+        workspaceSourceDraft = true
+        draft.setSelection(draft.length())
+        draft.requestFocus()
+        return true
+    }
+    fun hasWorkspaceSourceDraft() = workspaceSourceDraft && draft.text.isNotEmpty()
+    fun matchesWorkspaceSourceDraft(text: String) = hasWorkspaceSourceDraft() && draft.text.toString() == text
+
 
     fun render(state: JSONObject) {
         val wasBusy = busy
@@ -477,7 +494,7 @@ class NativeChatScreen(private val activity: Activity, private val actions: Acti
             refreshSidebar()
         }
         updateAttachments(state.optJSONArray("attachments"))
-        if (state.optBoolean("clearDraft")) draft.setText("")
+        if (state.optBoolean("clearDraft")) { workspaceSourceDraft = false; draft.setText("") }
         val notice = state.optString("status", "")
         if (!TextUtils.equals(status.text, notice)) status.text = notice
         status.visibility = if (notice.isEmpty()) View.GONE else View.VISIBLE
@@ -552,6 +569,18 @@ class NativeChatScreen(private val activity: Activity, private val actions: Acti
                     gravity = Gravity.END
                     bottomMargin = dp(10)
                 })
+                if (content.isNotBlank() && content.length <= 10000) {
+                    history.addView(flatAction("Edit as draft") {
+                        if (!busy && draft.text.isEmpty()) {
+                            draft.setText(content)
+                            workspaceSourceDraft = message.optBoolean("workspaceLocalOnly")
+                            draft.setSelection(draft.length())
+                            draft.requestFocus()
+                        } else if (!busy) {
+                            draft.error = "Finish your current draft before editing another message."
+                        }
+                    }, LinearLayout.LayoutParams(-2, -2).apply { gravity = Gravity.END })
+                }
                 continue
             }
             val card = column()
@@ -714,6 +743,7 @@ class NativeChatScreen(private val activity: Activity, private val actions: Acti
         intro.addView(suggestions, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(16) })
         for (prompt in listOf("Plan a project", "Review some code", "Explain a concept")) {
             val suggestion = flatAction("$prompt   ↗") {
+                if (draft.text.isNotEmpty()) { draft.error = "Finish your current draft first."; return@flatAction }
                 draft.setText(prompt)
                 draft.setSelection(draft.length())
                 draft.requestFocus()
@@ -813,10 +843,12 @@ class NativeChatScreen(private val activity: Activity, private val actions: Acti
             setTextColor(ACCENT)
         }, 8)
         addText(sidebar, picker, 0)
+        addText(sidebar, flatAction("Local coding workspace") { fire("localWorkspace") }.apply { isEnabled = !busy }, 0)
         addText(sidebar, flatAction("Check runtime") { fire("runtime") }, 0)
         addText(sidebar, flatAction("Settings") { fire("settings") }.apply { tag = TAG_SETTINGS }, 0)
         val names = threadNames()
         if (names.isEmpty()) return
+        addText(sidebar, flatAction("Search chats") { fire("searchChats") }.apply { isEnabled = !busy }, 0)
         addText(sidebar, label("Recent chats", 13, MUTED).apply {
             setPaddingRelative(dp(12), 0, dp(8), 0)
             markHeading(this)
@@ -844,8 +876,10 @@ class NativeChatScreen(private val activity: Activity, private val actions: Acti
         val routes = mutableListOf<Pair<String, () -> Unit>>()
         if (!busy) routes.add("+ New chat" to { if (!busy) fire("newChat") })
         if (picker.isEnabled) routes.add(picker.text.toString() to ::showProviders)
+        if (!busy) routes.add("Local coding workspace" to { fire("localWorkspace") })
         routes.add("Check runtime" to { fire("runtime") })
         routes.add("Settings" to { fire("settings") })
+        if (!busy) routes.add("Search chats" to { fire("searchChats") })
         if (!busy) threadNames().forEachIndexed { index, name ->
             routes.add(name to { if (!busy) fire("chat", index) })
         }

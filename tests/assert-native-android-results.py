@@ -4,8 +4,12 @@ from pathlib import Path
 import sys
 import xml.etree.ElementTree as ET
 
-EXPECTED = 35
+EXPECTED = 39
 REQUIRED = {
+    "editorImportsRealLocalDocumentAndReviewsAppliesUndoes",
+    "editorKeyboardRotationAndDirtyBackPreserveDraft",
+    "staticCheckReceiptInvalidatesOnEditAndFileSwitch",
+    "stagedSourceRequiresConsentAndIsExcludedFromLaterChat",
     "termuxOperatorCancelAndAbsentPackage",
     "customProviderFormUsesKeystoreAndRealTlsWithoutForwardingBearer",
     "startupStatusTerminalPaintsBeforeRestoredNativeWorkspace",

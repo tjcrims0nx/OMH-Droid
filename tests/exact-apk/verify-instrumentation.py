@@ -63,8 +63,8 @@ if __name__ == "__main__":
     suite, raw, output = sys.argv[1:]
     if suite == "ordinary":
         expected_cases = Path(__file__).with_name("ordinary-tests.txt").read_text().splitlines()
-        if len(expected_cases) != 35 or len(set(expected_cases)) != 35 or TERMUX in expected_cases:
-            raise SystemExit("The exact 35-test ordinary inventory is invalid.")
+        if len(expected_cases) != 39 or len(set(expected_cases)) != 39 or TERMUX in expected_cases:
+            raise SystemExit("The exact 39-test ordinary inventory is invalid.")
     elif suite == "termux":
         expected_cases = [TERMUX]
     else:

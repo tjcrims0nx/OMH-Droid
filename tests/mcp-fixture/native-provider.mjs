@@ -1,5 +1,5 @@
 // Bound only by the CI TLS server on loopback; never used by the production app.
-const counts = { catalogs: 0, replacements: 0, calls: 0, redirect: 0, unexpected: 0, unauthorized: 0, missingModel: 0, compatCalls: 0, wire: {} };
+const counts = { catalogs: 0, replacements: 0, calls: 0, redirect: 0, unexpected: 0, unauthorized: 0, missingModel: 0, compatCalls: 0, workspaceCalls: 0, workspaceFollowups: 0, wire: {} };
 const authorized = 'Bearer android-native-provider-fixture-key-not-a-credential';
 const endpoint = '/native-provider/v1/chat/completions';
 const redirect = '/native-provider/redirect/chat/completions';
@@ -118,6 +118,28 @@ export async function tryNativeProviderFixture(req, res) {
     return true;
   }
   const value = body.messages.at(-1).content;
+  // Literal synthetic local-workspace tests only. Reject history (on source)
+  // and reject forwarding/retrying source or derived output (on follow-up).
+  const workspaceSource = '  {"value":1}\n';
+  const workspaceFollowup = 'Workspace ordinary follow-up';
+  if (req.url === endpoint && (value === workspaceSource || value === workspaceFollowup)) {
+    const source = value === workspaceSource;
+    const expected = source ? [{role:'user', content:workspaceSource}] : [
+      {role:'user', content:'Workspace ordinary prior question'},
+      {role:'assistant', content:'Workspace ordinary prior answer'},
+      {role:'user', content:workspaceFollowup}
+    ];
+    const exact = body.messages.length===expected.length && body.messages.every((m,i)=>
+      m && Object.keys(m).sort().join('|')==='content|role' &&
+      m.role===expected[i].role && m.content===expected[i].content);
+    if (!exact || Object.keys(body).sort().join('|')!=='messages|model|stream' || req.headers.cookie) {
+      counts.unexpected++; json(res,400,{error:'unexpected workspace fixture shape'}); return true;
+    }
+    if(source) counts.workspaceCalls++; else counts.workspaceFollowups++;
+    res.writeHead(200,{'content-type':'text/event-stream','cache-control':'no-store'});
+    res.write('data: '+JSON.stringify({choices:[{index:0,delta:{content:source?'{"value":2}\n':'Verified native TLS: '+workspaceFollowup}}]})+'\n\n');
+    res.end('data: [DONE]\n\n');return true;
+  }
   if (req.url === compat ? value !== 'Android compatibility recovery'
       : value !== 'Native HTTPS initial authenticated reply' && value !== 'Native HTTPS after launch') {
     counts.unexpected++;

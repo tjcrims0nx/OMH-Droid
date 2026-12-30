@@ -62,6 +62,14 @@ class MainActivity : Activity() {
     private var chats = JSONArray()
     private var currentChat = 0
     private var status = ""
+    private data class WorkspaceRoute(val chat: Int, val selected: Int, val recipient: String, val generation: Int, val attachments: Int, val accountRevision: Long)
+    private var workspaceLaunch: WorkspaceRoute? = null
+    private var accountRevision = 0L
+    private var activeWorkspaceSource = false
+    private val accountObserver = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == null || PersonalProviders.all.any { key in setOf(it.prefix + "key", it.prefix + "url", it.prefix + "model") }) accountRevision++
+    }
+
 
     private fun dp(x: Int) = (x * resources.displayMetrics.density).toInt()
     private fun text(value: String, size: Int) = TextView(this).apply {
@@ -75,6 +83,7 @@ class MainActivity : Activity() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         prefs = getSharedPreferences("omh", MODE_PRIVATE)
+        prefs.registerOnSharedPreferenceChangeListener(accountObserver)
         showOpenUi()
     }
 
@@ -171,7 +180,7 @@ class MainActivity : Activity() {
 
     private fun showSettings() {
         AlertDialog.Builder(this).setTitle("Settings")
-            .setItems(arrayOf("Provider settings", "MCP evidence", "Open paired workspace", "Pair native chat runtime", "Runtime discovery", "Open Termux")) { _, item ->
+            .setItems(arrayOf("Provider settings", "MCP evidence", "Open paired workspace", "Pair native chat runtime", "Runtime discovery", "Open Termux", "Saved profiles")) { _, item ->
                 when (item) {
                     0 -> if (isRuntime()) pairRuntime() else configure()
                     1 -> startActivity(Intent(this, McpEvidenceActivity::class.java))
@@ -179,8 +188,65 @@ class MainActivity : Activity() {
                     3 -> pairRuntime()
                     4 -> checkRuntime()
                     5 -> TermuxHandoff.offer(this)
+                    6 -> savedProfiles()
                 }
             }.show()
+    }
+
+    private fun savedProfiles() {
+        if (busy) return
+        val configured = PersonalProviders.all.indices.filter { index ->
+            val account = PersonalProviders.all[index]
+            pref(account.prefix + "key").isNotEmpty() && account.configuredBase(pref(account.prefix + "url")).isNotEmpty()
+        }
+        val dialog = AlertDialog.Builder(this).setTitle("Saved profiles").setNegativeButton("Cancel", null)
+        if (configured.isEmpty()) dialog.setMessage("Choose a provider and save its key in Provider settings.")
+        else dialog.setSingleChoiceItems(configured.map { index ->
+            val account = PersonalProviders.all[index]
+            account.label + " · " + pref(account.prefix + "model").ifBlank { "Choose model" }
+        }.toTypedArray(), configured.indexOf(selectedProvider)) { modal, position ->
+            modal.dismiss()
+            selectProvider(configured[position])
+        }
+        dialog.show()
+    }
+
+    private fun searchChats() {
+        if (busy) return
+        val panel = form()
+        val search = field(panel, "Search messages", "").apply { setSingleLine() }
+        val hint = text("Hold a chat to pin or unpin it.", 14)
+        panel.addView(hint)
+        val list = android.widget.ListView(this)
+        panel.addView(list, LinearLayout.LayoutParams(-1, dp(268)))
+        val dialog = AlertDialog.Builder(this).setTitle("Chat history").setView(panel)
+            .setNegativeButton("Close", null).show()
+        fun update() {
+            val pinned = prefs.getStringSet("pinnedChats", emptySet()).orEmpty().toMutableSet()
+            val matches = WorkspaceChoices.chats(chats, pinned, search.text.toString())
+            hint.text = if (matches.isEmpty()) "No matching chats" else "Hold a chat to pin or unpin it."
+            list.adapter = android.widget.ArrayAdapter(this, android.R.layout.simple_list_item_1, matches.map {
+                val first = chats.optJSONArray(it)?.optJSONObject(0)?.optString("content").orEmpty()
+                (if (it.toString() in pinned) "★ " else "") + first.trim().take(80).ifEmpty { "Untitled chat" }
+            })
+            list.setOnItemClickListener { _, _, index, _ ->
+                dialog.dismiss()
+                selectChat(matches[index])
+            }
+            list.setOnItemLongClickListener { _, _, index, _ ->
+                val id = matches[index].toString()
+                if (!pinned.add(id)) pinned.remove(id)
+                prefs.edit().putStringSet("pinnedChats", pinned).apply()
+                update()
+                true
+            }
+        }
+        search.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = update()
+            override fun afterTextChanged(s: android.text.Editable?) {}
+        })
+        update()
     }
 
     private fun restoreChats() {
@@ -196,8 +262,17 @@ class MainActivity : Activity() {
         }
     }
 
+    // Workspace source and derived output are current-session display only, not persisted.
+    private fun persistable(source: JSONArray): JSONArray = JSONArray().apply {
+        for (i in 0 until source.length()) {
+            val message = source.optJSONObject(i) ?: continue
+            if (!message.optBoolean("workspaceLocalOnly")) put(message)
+        }
+    }
     private fun saveChats() {
-        prefs.edit().putString("history", history.toString()).putString("nativeChatThreads", chats.toString())
+        val savedThreads = JSONArray()
+        for (i in 0 until chats.length()) savedThreads.put(persistable(chats.optJSONArray(i) ?: JSONArray()))
+        prefs.edit().putString("history", persistable(history).toString()).putString("nativeChatThreads", savedThreads.toString())
             .putInt("nativeActiveChat", currentChat).apply()
     }
 
@@ -233,16 +308,46 @@ class MainActivity : Activity() {
     private fun isRuntime() = selectedProvider - names.size in 0 until runtimeProviders.length()
     private fun runtimeProvider(): JSONObject = runtimeProviders.getJSONObject(selectedProvider - names.size)
 
+    // Pure routing computation shared with existing transport; no account data is decrypted here.
+    private fun workspaceDestination(): String? {
+        val provider = personalProvider() ?: return null
+        if (isRuntime() || !prefs.contains(provider.prefix + "key")) return null
+        val model = pref(provider.prefix + "model")
+        if (!ProviderModels.modelId.matches(model)) return null
+        val root = provider.configuredBase(pref(provider.prefix + "url"))
+        return try {
+            val endpoint = if (provider.id == "gemini") GeminiWire.endpoint(root, model)
+                else NativeChatTransport.personalEndpoint(root, provider.anthropic, false)
+            if (endpoint.protocol != "https") null
+            else provider.label + " · " + model + "\n" + endpoint.toURI().toASCIIString()
+        } catch (_: Exception) { null }
+    }
+    private fun workspaceRecipient() = workspaceDestination() ?: "Configure a personal HTTPS provider and model before sharing"
+    private fun canShareWorkspace() = workspaceDestination() != null
+    private fun workspaceRoute() = WorkspaceRoute(currentChat, selectedProvider, workspaceRecipient(), generation, attachmentGeneration, accountRevision)
+    private fun openLocalWorkspace() {
+        if (busy || readingAttachment || workspaceLaunch != null) return
+        val route = workspaceRoute()
+        workspaceLaunch = route
+        try {
+            startActivityForResult(Intent(this, LocalWorkspaceActivity::class.java)
+                .putExtra(LocalWorkspaceActivity.EXTRA_DESTINATION, route.recipient)
+                .putExtra(LocalWorkspaceActivity.EXTRA_SHARE_ALLOWED, canShareWorkspace()), PICK_WORKSPACE)
+        } catch (_: ActivityNotFoundException) { workspaceLaunch = null; status = "Local workspace unavailable."; publish(false) }
+    }
+
     fun handleNativeCommand(type: String?, payload: JSONObject?) {
         if (closed || type == null) return
         val index = payload?.optInt("index", -1) ?: -1
         when (type) {
             "state" -> publish(false)
             "settings" -> showSettings()
+            "localWorkspace" -> openLocalWorkspace()
             "runtime" -> checkRuntime()
             "pair" -> pairRuntime()
             "newChat" -> newChat()
             "chat" -> selectChat(index)
+            "searchChats" -> searchChats()
             "provider" -> selectProvider(index)
             "chooseModel" -> chooseModel()
             "send" -> payload?.let { submit(it.optString("text", "")) }
@@ -291,7 +396,23 @@ class MainActivity : Activity() {
 
     private fun secretField(form: LinearLayout, label: String) = field(form, label, "").apply {
         inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        setSingleLine(true)
         isSaveEnabled = false
+        importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_NO
+        imeOptions = imeOptions or android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+    }
+
+    /** A runtime token belongs only to the address for which it was entered. */
+    private fun scopedRuntimeToken(form: LinearLayout, address: EditText, label: String): EditText {
+        val token = secretField(form, label)
+        address.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                token.text.clear()
+            }
+            override fun afterTextChanged(s: android.text.Editable?) {}
+        })
+        return token
     }
 
     private fun openLiveDashboard() {
@@ -318,16 +439,20 @@ class MainActivity : Activity() {
     private fun checkRuntime() {
         val form = form()
         val address = field(form, "HTTPS runtime address", "")
-        val credential = secretField(form, "Discovery token")
+        val credential = scopedRuntimeToken(form, address, "Discovery token")
         val result = text("", 14)
         form.addView(result)
         val dialog = AlertDialog.Builder(this).setTitle("Runtime discovery").setView(form)
             .setNegativeButton("Close", null).setPositiveButton("Check", null).create()
+        dialog.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        dialog.setOnDismissListener { credential.text.clear() }
         dialog.setOnShowListener {
             val submit = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
             submit.setOnClickListener {
                 val base = address.text.toString()
                 val token = credential.text.toString()
+                address.isEnabled = false
+                credential.isEnabled = false
                 submit.isEnabled = false
                 result.text = "Checking runtime…"
                 Thread({
@@ -336,6 +461,8 @@ class MainActivity : Activity() {
                     runOnUiThread {
                         if (!closed && dialog.isShowing) {
                             result.text = outcome
+                            address.isEnabled = true
+                            credential.isEnabled = true
                             submit.isEnabled = true
                         }
                     }
@@ -414,15 +541,45 @@ class MainActivity : Activity() {
                 }
                 fun filter() {
                     val query = search.text.toString().trim()
-                    val matches = result.ids.filter { it.contains(query, ignoreCase = true) }
-                    notice.text = (if (result.partial) "Partial list · " else "") + matches.size + " matches"
-                    list.adapter = android.widget.ArrayAdapter(this, android.R.layout.simple_list_item_single_choice, matches)
+                    val favorites = prefs.getStringSet(prefix + "favorites", emptySet()).orEmpty().toMutableSet()
+                    val recent = WorkspaceChoices.recent(pref(prefix + "recent"))
+                    val matches = WorkspaceChoices.models(result.ids, favorites, recent, query)
+                    notice.text = (if (result.partial) "Partial list · " else "") + matches.size + " matches · Hold to favorite"
+                    list.adapter = object : android.widget.ArrayAdapter<String>(this, android.R.layout.simple_list_item_single_choice, matches) {
+                        override fun getView(position: Int, view: android.view.View?, parent: android.view.ViewGroup): android.view.View {
+                            val row = super.getView(position, view, parent) as TextView
+                            val id = matches[position]
+                            val icon = when (id) {
+                                in favorites -> android.R.drawable.btn_star_big_on
+                                in recent -> android.R.drawable.ic_menu_recent_history
+                                else -> 0
+                            }
+                            row.setCompoundDrawablesRelativeWithIntrinsicBounds(icon, 0, 0, 0)
+                            row.compoundDrawablePadding = dp(8)
+                            row.contentDescription = when (id) {
+                                in favorites -> "Favorite, $id"
+                                in recent -> "Recent, $id"
+                                else -> id
+                            }
+                            return row
+                        }
+                    }
                     list.choiceMode = android.widget.ListView.CHOICE_MODE_SINGLE
                     val selected = matches.indexOf(pref(prefix + "model"))
                     if (selected >= 0) list.setItemChecked(selected, true)
+                    list.setOnItemLongClickListener { _, _, position, _ ->
+                        if (current() && position in matches.indices) {
+                            val id = matches[position]
+                            if (!favorites.add(id)) favorites.remove(id)
+                            prefs.edit().putStringSet(prefix + "favorites", favorites).apply()
+                            filter()
+                        }
+                        true
+                    }
                     list.setOnItemClickListener { _, _, position, _ ->
                         if (current() && position in matches.indices) {
-                            prefs.edit().putString(prefix + "model", matches[position]).apply()
+                            prefs.edit().putString(prefix + "model", matches[position])
+                                .putString(prefix + "recent", WorkspaceChoices.select(recent, matches[position])).apply()
                             publish(false)
                         }
                         modal.dismiss()
@@ -476,7 +633,8 @@ class MainActivity : Activity() {
         val dialog = AlertDialog.Builder(this).setTitle(title).setView(scroll)
             .setNegativeButton("Cancel", null)
             .setNeutralButton("Remove") { _, _ ->
-                prefs.edit().remove(prefix + "url").remove(prefix + "model").remove(prefix + "key").remove(prefix + "retry503").apply()
+                prefs.edit().remove(prefix + "url").remove(prefix + "model").remove(prefix + "key").remove(prefix + "retry503")
+                    .remove(prefix + "favorites").remove(prefix + "recent").apply()
                 publish(false)
             }.setPositiveButton("Save", null).create()
         modelPicker?.close()
@@ -502,7 +660,10 @@ class MainActivity : Activity() {
                 if (token.length() == 0) require(prefs.contains(prefix + "key") && pref(prefix + "url") == endpoint)
                 val edit = prefs.edit().putString(prefix + "url", endpoint).putString(prefix + "model", selectedModel)
                 if (retry != null) edit.putBoolean(prefix + "retry503", retry.isChecked)
-                if (token.length() > 0) edit.putString(prefix + "key", encrypt(token.text.toString()))
+                if (token.length() > 0) {
+                    edit.putString(prefix + "key", encrypt(token.text.toString()))
+                        .remove(prefix + "favorites").remove(prefix + "recent")
+                }
                 check(edit.commit())
                 publish(false)
                 dialog.dismiss()
@@ -524,11 +685,8 @@ class MainActivity : Activity() {
             setSingleLine()
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
         }
-        val credential = field(form, if (previous.isEmpty()) "Runtime access token" else "Runtime access token (saved)", "").apply {
-            setSingleLine()
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-            isSaveEnabled = false
-        }
+        val credential = scopedRuntimeToken(form, address,
+            if (previous.isEmpty()) "Runtime access token" else "Runtime access token (saved)")
         val result = text("Connect only to your own trusted Harness. Provider keys stay separate.", 14)
         form.addView(result)
         val dialog = AlertDialog.Builder(this).setTitle("Pair native chat runtime").setView(form)
@@ -541,11 +699,17 @@ class MainActivity : Activity() {
             }.setPositiveButton("Connect", null).create()
         dialog.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
         dialog.setOnDismissListener {
+            credential.text.clear()
             pairing?.cancel()
             pairing = null
         }
         dialog.setOnShowListener {
             val connect = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+            fun formEnabled(enabled: Boolean) {
+                connect.isEnabled = enabled
+                address.isEnabled = enabled
+                credential.isEnabled = enabled
+            }
             connect.setOnClickListener onConnect@{
                 val root: String
                 val token: String
@@ -565,7 +729,7 @@ class MainActivity : Activity() {
                 }
                 val run = NativeChatTransport()
                 pairing = run
-                connect.isEnabled = false
+                formEnabled(false)
                 result.text = "Checking available models…"
                 Thread({
                     try {
@@ -574,14 +738,14 @@ class MainActivity : Activity() {
                             if (closed || pairing !== run || !dialog.isShowing) return@publishCatalog
                             if (catalog.length() == 0) {
                                 result.text = "No models are configured on this runtime."
-                                connect.isEnabled = true
+                                formEnabled(true)
                                 return@publishCatalog
                             }
                             val saved = prefs.edit().putString("pairedOrigin", root).putString("pairedSecret", encrypted)
                                 .putString("pairedCatalog", catalog.toString()).commit()
                             if (!saved) {
                                 result.text = "Could not save this pairing."
-                                connect.isEnabled = true
+                                formEnabled(true)
                                 return@publishCatalog
                             }
                             clearAttachments()
@@ -594,7 +758,7 @@ class MainActivity : Activity() {
                         runOnUiThread {
                             if (!closed && pairing === run && dialog.isShowing) {
                                 result.text = "Could not verify the HTTPS runtime and its catalog."
-                                connect.isEnabled = true
+                                formEnabled(true)
                             }
                         }
                     }
@@ -612,6 +776,7 @@ class MainActivity : Activity() {
 
     private fun pickAttachment() {
         if (busy || readingAttachment) return
+        if (screen?.hasWorkspaceSourceDraft() == true) { status = "Send or clear your selected source draft before attaching files."; publish(false); return }
         if (!isRuntime()) {
             status = "Files require a paired Harness runtime. Personal model endpoints are text-only."
             publish(false)
@@ -632,6 +797,25 @@ class MainActivity : Activity() {
     @Deprecated("Uses the platform document picker for the existing native activity.")
     override fun onActivityResult(code: Int, result: Int, data: Intent?) {
         super.onActivityResult(code, result, data)
+        if (code == PICK_WORKSPACE) {
+            val launch = workspaceLaunch
+            workspaceLaunch = null
+            val text = data?.getStringExtra(LocalWorkspaceActivity.EXTRA_SNIPPET)
+            if (result == RESULT_OK && launch != null && launch == workspaceRoute() && canShareWorkspace() && !busy && !closed &&
+                !readingAttachment && attachments.isEmpty() && text != null && text.length <= 5000 &&
+                data?.data == null && data?.clipData == null) {
+                try {
+                    LocalWorkspaceReview.validateShareText(text)
+                    if (screen?.stageWorkspaceSelection(text) == true) {
+                        status = "Selected source stays in the draft until you confirm Send."
+                        publish(false)
+                        return
+                    }
+                } catch (_: IOException) { }
+            }
+            if (result == RESULT_OK) { status = "Source not staged. Return to the same idle chat with an empty draft."; publish(false) }
+            return
+        }
         if (code != PICK_ATTACHMENT || result != RESULT_OK || pickerGeneration != attachmentGeneration || !isRuntime() || busy) return
         val uri = data?.data ?: return
         if (uri.scheme != "content") return
@@ -671,8 +855,24 @@ class MainActivity : Activity() {
     }
 
     fun submit(message: String) {
-        val prompt = message.trim()
+        val workspaceDraft = screen?.hasWorkspaceSourceDraft() == true
+        val prompt = if (workspaceDraft) message else message.trim()
         if (busy || readingAttachment || prompt.isEmpty() && attachments.isEmpty()) return
+        if (workspaceDraft) {
+            if (!canShareWorkspace()) { status = "Choose a configured personal HTTPS provider and model before sharing source."; publish(false); return }
+            try { LocalWorkspaceReview.validateShareText(prompt) } catch (_: IOException) {
+                status = "Source draft contains unsupported text."; publish(false); return
+            }
+            if (attachments.isNotEmpty() || prompt.length > 8000) { status = "Send source without attachments and within the message limit."; publish(false); return }
+            val target = workspaceRoute()
+            AlertDialog.Builder(this).setTitle("Send selected workspace source?")
+                .setMessage("Only this confirmed message will be sent to:\n" + target.recipient + "\n\nReview the draft and recipient before sharing. This turn is visible for this session only, is not saved to chat history, and is not automatically forwarded in later requests.\n\n" + prompt)
+                .setNegativeButton("Cancel", null).setPositiveButton("Send") { _, _ ->
+                    if (!closed && !busy && !readingAttachment && canShareWorkspace() && attachments.isEmpty() && target == workspaceRoute() &&
+                        screen?.matchesWorkspaceSourceDraft(message) == true) startRequest(prompt, workspaceSource = true)
+                }.show()
+            return
+        }
         if (attachments.isEmpty()) startRequest(prompt) else {
             if (!isRuntime()) return
             val note = StringBuilder("Send the following files to ").append(pref("pairedOrigin"))
@@ -683,8 +883,8 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun startRequest(prompt: String) {
-        if (busy || closed || readingAttachment) return
+    private fun startRequest(prompt: String, workspaceSource: Boolean = false) {
+        if (busy || closed || readingAttachment || workspaceSource && !canShareWorkspace()) return
         val runtime = isRuntime()
         val provider = personalProvider()
         if (!runtime && provider == null) return
@@ -698,12 +898,13 @@ class MainActivity : Activity() {
             if (runtime) pairRuntime() else if (root.isNotEmpty() && token.isNotEmpty()) chooseModel() else configure()
             return
         }
-        val retryGemini = !runtime && provider?.id == "gemini" && prefs.getBoolean(prefix + "retry503", false)
+        val retryGemini = !workspaceSource && !runtime && provider?.id == "gemini" && prefs.getBoolean(prefix + "retry503", false)
         val files = attachments.isNotEmpty()
         val body = try {
             if (files && !runtime) throw IOException()
-            val wire = messagesFor(history, prompt, attachments, runtime)
+            val wire = messagesFor(if (workspaceSource) JSONArray() else history, prompt, attachments, runtime)
             val turn = JSONObject().put("role", "user").put("content", prompt)
+            if (workspaceSource) turn.put("workspaceLocalOnly", true)
             if (files) turn.put("fileNames", JSONArray(attachments.map { it.name })).put("omittedFiles", true)
             history.put(turn)
             saveChats()
@@ -714,6 +915,7 @@ class MainActivity : Activity() {
             return
         }
 
+        activeWorkspaceSource = workspaceSource
         val id = ++generation
         val run = NativeChatTransport()
         request = run
@@ -750,7 +952,7 @@ class MainActivity : Activity() {
                         phase = "completed"
                         status = ""
                         try {
-                            history.put(JSONObject().put("role", "assistant").put("content", answer))
+                            history.put(JSONObject().put("role", "assistant").put("content", answer).apply { if (workspaceSource) put("workspaceLocalOnly", true) })
                             saveChats()
                         } catch (_: JSONException) { status = "Could not save the reply."; phase = "failed" }
                         publish(false)
@@ -794,7 +996,7 @@ class MainActivity : Activity() {
 
     private fun retainIncomplete() {
         if (partial.isNotEmpty()) try {
-            history.put(JSONObject().put("role", "assistant").put("content", partial).put("incomplete", true))
+            history.put(JSONObject().put("role", "assistant").put("content", partial).put("incomplete", true).apply { if (activeWorkspaceSource) put("workspaceLocalOnly", true) })
             saveChats()
         } catch (_: JSONException) { }
         partial = ""
@@ -815,6 +1017,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         closed = true
+        prefs.unregisterOnSharedPreferenceChangeListener(accountObserver)
         composerCatalog?.dismiss(); composerCatalog = null
         modelPicker?.close(); modelPicker = null
         generation++
@@ -830,6 +1033,7 @@ class MainActivity : Activity() {
 
     companion object {
         private const val PICK_ATTACHMENT = 9841
+        private const val PICK_WORKSPACE = 9842
         private val PUBLIC_ERRORS = Regex(
             "(Endpoint returned HTTP [1-5][0-9]{2}\\.|Access denied \\(HTTP [1-5][0-9]{2}\\)\\.|Reply ended before completion\\.|The provider interrupted the reply\\.|The provider did not complete a text response\\.)"
         )
@@ -841,7 +1045,7 @@ class MainActivity : Activity() {
             for (i in history.length() - 1 downTo 0) {
                 if (selected.size >= 15) break
                 val message = history.optJSONObject(i) ?: continue
-                if (message.optBoolean("incomplete") || message.optBoolean("omittedFiles")) continue
+                if (message.optBoolean("incomplete") || message.optBoolean("omittedFiles") || message.optBoolean("workspaceLocalOnly")) continue
                 val role = message.optString("role")
                 val text = message.optString("content")
                 if (role != "user" && role != "assistant" || text.trim().isEmpty()) continue

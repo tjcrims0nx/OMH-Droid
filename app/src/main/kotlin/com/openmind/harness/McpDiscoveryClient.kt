@@ -16,7 +16,8 @@ import org.json.JSONObject
 class McpDiscoveryClient @JvmOverloads constructor(
     private val endpoint: URL,
     // Instrumentation can trust its own ephemeral CA; normal calls use platform trust.
-    private val socketFactory: SSLSocketFactory? = null
+    private val socketFactory: SSLSocketFactory? = null,
+    private val bearer: String? = null
 ) : AutoCloseable {
     private var session: String? = null
     private var version: String? = null
@@ -30,8 +31,11 @@ class McpDiscoveryClient @JvmOverloads constructor(
     }
 
     init {
+        require(bearer == null || (bearer.length <= 4096 && bearer.matches(Regex("[A-Za-z0-9._~+/-]+=*")))) {
+            "Invalid bridge credential"
+        }
         require(endpoint.protocol.equals("https", ignoreCase = true) &&
-            endpoint.userInfo == null && endpoint.ref == null && endpoint.host.isNotEmpty()
+            endpoint.userInfo == null && endpoint.ref == null && endpoint.query == null && endpoint.host.isNotEmpty()
         ) { "An explicit HTTPS endpoint is required" }
     }
 
@@ -116,6 +120,8 @@ class McpDiscoveryClient @JvmOverloads constructor(
     private fun open(): HttpsURLConnection = (endpoint.openConnection() as HttpsURLConnection).also { c ->
         socketFactory?.let { c.sslSocketFactory = it }
         c.instanceFollowRedirects = false
+        c.useCaches = false
+        bearer?.let { c.setRequestProperty("Authorization", "Bearer $it") }
         c.connectTimeout = 10000
         c.readTimeout = 10000
     }

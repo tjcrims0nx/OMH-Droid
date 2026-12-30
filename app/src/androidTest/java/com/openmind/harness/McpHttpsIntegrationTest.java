@@ -12,7 +12,9 @@ import androidx.test.core.app.ActivityScenario;
 import java.util.concurrent.atomic.AtomicBoolean;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
+import javax.net.ssl.HttpsURLConnection;
 import javax.net.ssl.SSLContext;
+import android.text.method.PasswordTransformationMethod;
 import javax.net.ssl.SSLHandshakeException;
 import javax.net.ssl.SSLSocketFactory;
 import javax.net.ssl.TrustManagerFactory;
@@ -52,6 +54,15 @@ public class McpHttpsIntegrationTest {
 
     @Test public void discoversOverRealHttpsJson() throws Exception {
         checkDiscovery("json", "omh-json-status");
+        URL endpoint = new URL("https://127.0.0.1:18443/evidence-auth-json");
+        try (McpDiscoveryClient rejected = new McpDiscoveryClient(endpoint, fixtureTrust(), "wrong-fixture")) {
+            assertThrows(java.io.IOException.class, rejected::discover);
+        }
+        try (McpDiscoveryClient approved = new McpDiscoveryClient(endpoint, fixtureTrust(), "local-evidence-fixture")) {
+            assertEquals(5, approved.discover().length());
+            assertThrows(SecurityException.class,
+                    () -> approved.callEvidenceTool("omjb_status", null, (url, name, args) -> false));
+        }
     }
 
     @Test public void discoversOverRealHttpsSse() throws Exception {
@@ -146,6 +157,9 @@ public class McpHttpsIntegrationTest {
                 activity.dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
             });
             awaitText(screen, "Tool completed.", false);
+            awaitText(screen, "Denied · Bridge status", true);
+            awaitText(screen, "Approved · Bridge status", true);
+            awaitText(screen, "Completed · Bridge status", true);
             awaitText(screen, "\"read_only\":true", true);
             screen.onActivity(activity -> {
                 View root = activity.findViewById(android.R.id.content);
@@ -158,6 +172,100 @@ public class McpHttpsIntegrationTest {
                 assertTrue(find(root, view -> view instanceof TextView
                         && ((TextView) view).getText().toString().contains("read_only")) == null);
             });
+        }
+        checkAuthenticatedPanel(trust);
+    }
+
+    private static EditText field(View root, String hint) {
+        EditText input = (EditText) find(root, v -> v instanceof EditText
+                && hint.contentEquals(((EditText)v).getHint()));
+        assertNotNull("Missing field: " + hint, input);
+        return input;
+    }
+
+    private static boolean hasTool(View root, String title) {
+        return find(root, v -> v instanceof Button && title.contentEquals(((Button)v).getText())) != null;
+    }
+
+    // Real Activity+client, no fixtureClient override: only the process test trust
+    // store is pinned to the ephemeral CI CA, and default trust is always restored.
+    private static void checkAuthenticatedPanel(SSLSocketFactory trust) {
+        final String endpoint = "https://127.0.0.1:18443/evidence-auth-json";
+        final String hint = "Bridge bearer token (session only)";
+        final String good = "local-evidence-fixture", wrong = "wrong-fixture";
+        SSLSocketFactory previous = HttpsURLConnection.getDefaultSSLSocketFactory();
+        try {
+            HttpsURLConnection.setDefaultSSLSocketFactory(trust);
+            try (ActivityScenario<McpEvidenceActivity> screen = ActivityScenario.launch(McpEvidenceActivity.class)) {
+                screen.onActivity(a -> {
+                    View root = a.findViewById(android.R.id.content);
+                    EditText url = field(root, "MCP HTTPS endpoint"), token = field(root, hint);
+                    assertTrue(token.getTransformationMethod() instanceof PasswordTransformationMethod);
+                    assertTrue(!token.isSaveEnabled());
+                    assertEquals(View.IMPORTANT_FOR_AUTOFILL_NO, token.getImportantForAutofill());
+                    url.setText("https://127.0.0.1:18443/evidence-json");
+                    token.setText(good); url.setText(endpoint);
+                    assertEquals("", token.getText().toString());
+                    token.setText(wrong); click(root, "Connect");
+                });
+                awaitText(screen, "Could not discover tools. Check the endpoint, token and certificate.", false);
+                screen.onActivity(a -> {
+                    View root = a.findViewById(android.R.id.content);
+                    assertTrue(!hasTool(root, "Bridge status"));
+                    EditText token = field(root, hint);
+                    assertEquals("", token.getText().toString());
+                    token.setText(good); click(root, "Connect");
+                });
+                awaitText(screen, "Connected. Choose a read-only tool.", false);
+                screen.onActivity(a -> {
+                    View root = a.findViewById(android.R.id.content);
+                    for (String title : new String[]{"Bridge status","List runs","Run summary","Pending reviews","Compare runs"})
+                        assertTrue("Missing authenticated tool: " + title, hasTool(root, title));
+                    assertEquals("", field(root, hint).getText().toString());
+                    click(root, "Bridge status");
+                    View prompt = a.dialog.getWindow().getDecorView();
+                    assertNotNull(find(prompt, v -> v instanceof TextView
+                            && ((TextView)v).getText().toString().contains(
+                                "Endpoint: " + endpoint + "\nTool: omjb_status\nArguments: {}")));
+                    a.dialog.getButton(AlertDialog.BUTTON_NEGATIVE).performClick();
+                });
+                awaitText(screen, "Denied · Bridge status", true);
+                screen.onActivity(a -> {
+                    View root = a.findViewById(android.R.id.content);
+                    assertTrue(find(root, v -> v instanceof TextView
+                            && ((TextView)v).getText().toString().contains("read_only")) == null);
+                    click(root, "Bridge status");
+                    a.dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+                });
+                awaitText(screen, "Tool completed.", false);
+                awaitText(screen, "Approved · Bridge status", true);
+                awaitText(screen, "Completed · Bridge status", true);
+                awaitText(screen, "\"read_only\":true", true);
+                screen.onActivity(a -> {
+                    View root = a.findViewById(android.R.id.content);
+                    click(root, "Disconnect");
+                    assertTrue(!hasTool(root, "Bridge status"));
+                    assertEquals("", field(root, hint).getText().toString());
+                    assertTrue(find(root, v -> v instanceof TextView && (
+                            ((TextView)v).getText().toString().contains(good) ||
+                            ((TextView)v).getText().toString().contains(wrong))) == null);
+                    // Exercise unsaved entry across a real Activity recreation.
+                    field(root, hint).setText(good);
+                });
+                screen.recreate();
+                screen.onActivity(a -> {
+                    View root = a.findViewById(android.R.id.content);
+                    assertEquals("", field(root, hint).getText().toString());
+                    assertTrue(!hasTool(root, "Bridge status"));
+                    field(root, "MCP HTTPS endpoint").setText(endpoint);
+                    // Verify disconnect/recreation doesn't reapply a hidden saved token.
+                    click(root, "Connect");
+                });
+                awaitText(screen, "Could not discover tools. Check the endpoint, token and certificate.", false);
+                screen.onActivity(a -> assertTrue(!hasTool(a.findViewById(android.R.id.content), "Bridge status")));
+            }
+        } finally {
+            HttpsURLConnection.setDefaultSSLSocketFactory(previous);
         }
     }
 

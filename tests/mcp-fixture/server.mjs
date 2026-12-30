@@ -11,7 +11,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 const [key, cert] = process.argv.slice(2);
 const sessions = new Map();
 const modes = new Map([['/json', 'omh-json-status'], ['/sse', 'omh-sse-status']]);
-const evidenceModes = new Set(['/evidence-json', '/evidence-sse']);
+const evidenceModes = new Set(['/evidence-json', '/evidence-sse', '/evidence-auth-json']);
 
 function makeServer(mode) {
   if (evidenceModes.has(mode)) {
@@ -44,6 +44,10 @@ createServer({ key: readFileSync(key), cert: readFileSync(cert), minVersion: 'TL
       if (await tryNativeProviderFixture(req, res)) return;
       if (!['POST', 'DELETE'].includes(req.method) || (!modes.has(req.url) && !evidenceModes.has(req.url))) {
         res.writeHead(404).end();
+        return;
+      }
+      if (req.url === '/evidence-auth-json' && req.headers.authorization !== 'Bearer local-evidence-fixture') {
+        res.writeHead(401).end();
         return;
       }
       const sessionId = req.headers['mcp-session-id'];
