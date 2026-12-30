@@ -53,7 +53,9 @@ class LocalWorkspaceActivity:Activity(){
     private var singleControlRow:Boolean?=null
     private lateinit var body:LinearLayout
     private lateinit var tree:LinearLayout
-    private var imeVisible=false
+    private var dispatchedImeVisible=false
+    private var compactEditing:Boolean?=null
+    private var tightEditing:Boolean?=null
     private lateinit var scroller:ScrollView
     private lateinit var pane:LinearLayout
     private var checking:AtomicBoolean?=null
@@ -75,7 +77,17 @@ class LocalWorkspaceActivity:Activity(){
         addView(LinearLayout(this@LocalWorkspaceActivity).apply{orientation=LinearLayout.HORIZONTAL;views.forEach{addView(it,LinearLayout.LayoutParams(-2,-2))}})
     }
     private fun build(){
-        root=column().apply{setBackgroundColor(0xff100d17.toInt());setPadding(dp(8),dp(8),dp(8),dp(8))}
+        root=object:LinearLayout(this){
+            override fun onMeasure(widthMeasureSpec:Int,heightMeasureSpec:Int){
+                // Compact before measuring weighted children. Waiting until a
+                // layout callback can leave the editor at zero height and lose
+                // its focus during Android's first adjustResize pass.
+                val available=if(View.MeasureSpec.getMode(heightMeasureSpec)==View.MeasureSpec.UNSPECIFIED)0
+                    else View.MeasureSpec.getSize(heightMeasureSpec)
+                updateEditingSpace(available)
+                super.onMeasure(widthMeasureSpec,heightMeasureSpec)
+            }
+        }.apply{orientation=LinearLayout.VERTICAL;setBackgroundColor(0xff100d17.toInt());setPadding(dp(8),dp(8),dp(8),dp(8))}
         header=column();workspaceTitle=label("Local coding workspace");header.addView(workspaceTitle);title=label("Projects");header.addView(title)
         header.addView(row(action("Projects"){projects()},action("+ Project"){newProject()},action("+ File"){newFile("")},action("Import local text"){pickFile()},action("History"){history()},action("Close"){leave{finish()}}))
         root.addView(header)
@@ -101,26 +113,23 @@ class LocalWorkspaceActivity:Activity(){
             override fun afterTextChanged(s:Editable?){}
         })
         setContentView(root);arrange()
-        editor.setOnFocusChangeListener{_,_->updateEditingSpace()}
-        // The Activity already uses adjustResize. Do not add duplicate IME insets,
-        // nor detach the focused editor while Android resizes the window.
+        // Activity adjustResize owns the actual IME inset. Never subtract it
+        // twice and never detach the editor. Root insets (rather than potentially
+        // consumed child insets) and the incoming height are read during measure.
         if(android.os.Build.VERSION.SDK_INT>=30){
             root.setOnApplyWindowInsetsListener{view,insets->
-                imeVisible=insets.isVisible(android.view.WindowInsets.Type.ime())
-                updateEditingSpace()
+                val visible=view.rootWindowInsets?.isVisible(android.view.WindowInsets.Type.ime())
+                    ?:insets.isVisible(android.view.WindowInsets.Type.ime())
+                if(dispatchedImeVisible!=visible){dispatchedImeVisible=visible;view.requestLayout()}
                 view.onApplyWindowInsets(insets)
             }
             root.requestApplyInsets()
-        }else{
-            // API 26–29 expose the visible display frame rather than typed IME insets.
-            root.viewTreeObserver.addOnGlobalLayoutListener{
-                val visible=android.graphics.Rect();root.getWindowVisibleDisplayFrame(visible)
-                imeVisible=visible.height()+dp(128)<dp(resources.configuration.screenHeightDp)
-                updateEditingSpace()
-            }
         }
-        root.addOnLayoutChangeListener{_,_,_,_,_,_,_,_,_->updateEditingSpace()}
     }
+    // A phone can be wider than 720dp after rotation. Smallest width keeps
+    // the phone compact policy in that landscape window; the live width
+    // additionally covers a narrow multi-window tablet.
+    private fun compactDevice(cfg:Configuration)=cfg.screenWidthDp<720 || cfg.smallestScreenWidthDp in 1..599
     private fun arrange(){
         val cfg=resources.configuration
         // A short phone in landscape needs horizontal file navigation as well.
@@ -132,10 +141,10 @@ class LocalWorkspaceActivity:Activity(){
         if(scroller.parent==null)body.addView(scroller,treeParams)else scroller.layoutParams=treeParams
         if(pane.parent==null)body.addView(pane,paneParams)else pane.layoutParams=paneParams
         val shortLandscape=cfg.orientation==Configuration.ORIENTATION_LANDSCAPE &&
-            cfg.screenWidthDp<720 && cfg.screenHeightDp<440
+            compactDevice(cfg) && cfg.screenHeightDp<440
         workspaceTitle.visibility=if(shortLandscape)View.GONE else View.VISIBLE
         arrangeEditorActions(shortLandscape)
-        updateEditingSpace()
+        root.requestLayout()
     }
     private fun arrangeEditorActions(single:Boolean){
         if(singleControlRow==single)return
@@ -148,14 +157,36 @@ class LocalWorkspaceActivity:Activity(){
         }
         singleControlRow=single
     }
-    private fun updateEditingSpace(){
-        val compactIme=imeVisible && editor.hasFocus() && resources.configuration.screenWidthDp<720
-        // A 360x640dp phone with the real keyboard open cannot fit the fixed
-        // project tree, headers and all editor chrome. Keep the draft/file and
-        // status mounted, and restore the navigation automatically on IME hide.
-        header.visibility=if(compactIme)View.GONE else View.VISIBLE
-        scroller.visibility=if(compactIme)View.GONE else View.VISIBLE
-        editControls.visibility=if(compactIme && root.height in 1..dp(240))View.GONE else View.VISIBLE
+    private fun updateEditingSpace(available:Int){
+        val cfg=resources.configuration
+        // During a resize animation the parent may already have delivered a
+        // shorter measure spec before typed IME insets reach this child. Compare
+        // with the current window configuration, not the previous root.height.
+        val reducedViewport=available>0 && available+dp(128)<dp(cfg.screenHeightDp)
+        val platformIme=if(android.os.Build.VERSION.SDK_INT>=30)
+            root.rootWindowInsets?.isVisible(android.view.WindowInsets.Type.ime())?:dispatchedImeVisible
+        else false
+        // Never depend on post-resize editor focus: Android can clear focus
+        // when the weighted editor was measured at zero height. Keep the same
+        // editor mounted and reserve the phone viewport while the keyboard is
+        // present (or while the resize is already taking effect).
+        val compact=opened!=null && compactDevice(cfg) && (platformIme||reducedViewport)
+        if(compactEditing!=compact){
+            header.visibility=if(compact)View.GONE else View.VISIBLE
+            scroller.visibility=if(compact)View.GONE else View.VISIBLE
+            editControls.visibility=if(compact)View.GONE else View.VISIBLE
+            // Status can contain multiline check receipts. Keep its content,
+            // but don't let it compete for the phone's keyboard-sized viewport.
+            status.visibility=if(compact)View.GONE else View.VISIBLE
+            file.maxLines=if(compact)1 else Int.MAX_VALUE
+            file.ellipsize=if(compact)android.text.TextUtils.TruncateAt.END else null
+            compactEditing=compact
+        }
+        val tight=compact && available in 1..dp(128)
+        if(tightEditing!=tight){
+            file.visibility=if(tight)View.GONE else View.VISIBLE
+            tightEditing=tight
+        }
     }
     override fun onConfigurationChanged(c:Configuration){super.onConfigurationChanged(c);arrange()}
     private fun notice(s:String){currentCheckShown=false;status.text=s}
@@ -163,7 +194,7 @@ class LocalWorkspaceActivity:Activity(){
         if(currentCheckShown)notice("Current draft is unchecked since it changed. Prior receipt remains in History.")
     }
     private fun safe(f:()->Unit){try{if(!closed)f()}catch(_:Exception){notice("Operation blocked. Check the selected text, path or storage limit.")}}
-    private fun setOpened(r:LocalProjectStore.Revision?){invalidateCurrentCheck();opened=r;file.text=r?.path?:"Choose a file";editor.isEnabled=r!=null;editor.setText(r?.text.orEmpty())}
+    private fun setOpened(r:LocalProjectStore.Revision?){invalidateCurrentCheck();opened=r;file.text=r?.path?:"Choose a file";editor.isEnabled=r!=null;editor.setText(r?.text.orEmpty());root.requestLayout()}
     private fun refresh(){
         title.text=project?.name?:"Create a project";tree.removeAllViews()
         project?.let{p->store.paths(p.id).forEach{path->tree.addView(action(path){leave{setOpened(store.open(p.id,path))}}.apply{gravity=Gravity.START or Gravity.CENTER_VERTICAL})}}

@@ -344,7 +344,7 @@ public class NativeLocalCodingWorkspaceTest {
             try {
                 until("visible source editor while real IME shown",()->ui(a,x->{
                     EditText e=editor(x);WindowInsets in=e.getRootWindowInsets();Rect rect=new Rect();
-                    return in!=null&&in.isVisible(WindowInsets.Type.ime())&&e.getGlobalVisibleRect(rect)
+                    return in!=null&&in.isVisible(WindowInsets.Type.ime())&&e.hasFocus()&&e.getGlobalVisibleRect(rect)
                             &&rect.height()>=Math.round(48*x.getResources().getDisplayMetrics().density);
                 }));
             } catch(AssertionError failure) {
@@ -353,7 +353,10 @@ public class NativeLocalCodingWorkspaceTest {
                     boolean visible=e.getGlobalVisibleRect(rect);
                     return "focused="+e.hasFocus()+", windowFocus="+x.hasWindowFocus()+", imeVisible="+
                             (in!=null&&in.isVisible(WindowInsets.Type.ime()))+", editorVisible="+visible+
-                            ", visibleHeight="+rect.height()+", measuredHeight="+e.getHeight();
+                            ", visibleHeight="+rect.height()+", measuredHeight="+e.getHeight()+
+                            ", paneHeight="+((View)e.getParent()).getHeight()+
+                            ", contentHeight="+x.<View>findViewById(android.R.id.content).getHeight()+
+                            ", screenHeightDp="+x.getResources().getConfiguration().screenHeightDp;
                 });
                 throw new AssertionError("IME resize geometry: "+metrics,failure);
             }
