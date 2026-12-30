@@ -326,23 +326,51 @@ public class NativeLocalCodingWorkspaceTest {
             LocalWorkspaceActivity a=visit.open(main);
             createProject(a,project);createFile(a,"draft.txt");
             edit(a,"synthetic unsaved draft");
-            ui(a,x->{
-                EditText e=editor(x);e.requestFocus();
-                InputMethodManager ime=x.getSystemService(InputMethodManager.class);
-                assertNotNull(ime);ime.showSoftInput(e,InputMethodManager.SHOW_IMPLICIT);return null;
-            });
-            until("real IME and visible editor",()->ui(a,x->{
-                EditText e=editor(x);WindowInsets in=e.getRootWindowInsets();Rect rect=new Rect();
-                return in!=null&&in.isVisible(WindowInsets.Type.ime())&&e.getGlobalVisibleRect(rect)&&rect.height()>0;
+            until("actual workspace window and editor visible",()->ui(a,x->{
+                EditText e=editor(x);Rect rect=new Rect();
+                return x.hasWindowFocus()&&e.isEnabled()&&e.isShown()&&e.getLocalVisibleRect(rect)&&!rect.isEmpty();
             }));
+            Rect tapBounds=ui(a,x->{
+                EditText e=editor(x);Rect rect=new Rect();int[] origin=new int[2];
+                assertTrue(e.getLocalVisibleRect(rect));e.getLocationOnScreen(origin);
+                rect.offset(origin[0],origin[1]);return rect;
+            });
+            assertTrue("Real tap to focus source editor",DEVICE.click(tapBounds.centerX(),tapBounds.centerY()));
+            until("actual editor focus",()->ui(a,x->x.hasWindowFocus()&&editor(x).hasFocus()));
+            until("real IME shown",()->ui(a,x->{
+                WindowInsets in=editor(x).getRootWindowInsets();
+                return in!=null&&in.isVisible(WindowInsets.Type.ime());
+            }));
+            try {
+                until("visible source editor while real IME shown",()->ui(a,x->{
+                    EditText e=editor(x);WindowInsets in=e.getRootWindowInsets();Rect rect=new Rect();
+                    return in!=null&&in.isVisible(WindowInsets.Type.ime())&&e.getGlobalVisibleRect(rect)
+                            &&rect.height()>=Math.round(48*x.getResources().getDisplayMetrics().density);
+                }));
+            } catch(AssertionError failure) {
+                String metrics=ui(a,x->{
+                    EditText e=editor(x);WindowInsets in=e.getRootWindowInsets();Rect rect=new Rect();
+                    boolean visible=e.getGlobalVisibleRect(rect);
+                    return "focused="+e.hasFocus()+", windowFocus="+x.hasWindowFocus()+", imeVisible="+
+                            (in!=null&&in.isVisible(WindowInsets.Type.ime()))+", editorVisible="+visible+
+                            ", visibleHeight="+rect.height()+", measuredHeight="+e.getHeight();
+                });
+                throw new AssertionError("IME resize geometry: "+metrics,failure);
+            }
             ui(a,x->{x.getSystemService(InputMethodManager.class).hideSoftInputFromWindow(editor(x).getWindowToken(),0);return null;});
             until("keyboard dismissed",()->ui(a,x->{
                 WindowInsets in=editor(x).getRootWindowInsets();return in!=null&&!in.isVisible(WindowInsets.Type.ime());
             }));
+            until("project actions restored",()->ui(a,x->findButton(x.getWindow().getDecorView(),"+ File")!=null));
+            assertEquals("synthetic unsaved draft",draft(a));
             for(int orientation:new int[]{ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE,ActivityInfo.SCREEN_ORIENTATION_PORTRAIT}){
                 final int target=orientation==ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE?Configuration.ORIENTATION_LANDSCAPE:Configuration.ORIENTATION_PORTRAIT;
                 ui(a,x->{x.setRequestedOrientation(orientation);return null;});
-                until("rotated real Activity",()->ui(a,x->x.getResources().getConfiguration().orientation==target&&editor(x).isShown()));
+                until("rotated real Activity and usable editor",()->ui(a,x->{
+                    Rect rect=new Rect();EditText e=editor(x);
+                    return x.getResources().getConfiguration().orientation==target&&e.isShown()&&e.getGlobalVisibleRect(rect)
+                        &&rect.height()>=Math.round(48*x.getResources().getDisplayMetrics().density);
+                }));
                 assertEquals("synthetic unsaved draft",draft(a));
             }
             DEVICE.pressBack();

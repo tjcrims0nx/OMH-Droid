@@ -83,10 +83,12 @@ class McpEvidenceActivity : Activity() {
         form.addView(endpoint)
         credential = EditText(this).apply {
             hint = "Bridge bearer token (session only)"
+            setSingleLine(true)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            transformationMethod = android.text.method.PasswordTransformationMethod.getInstance()
             isSaveEnabled = false
             importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_NO
-            setSingleLine(true)
+            imeOptions = imeOptions or android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
         }
         form.addView(credential)
         endpoint.addTextChangedListener(object : android.text.TextWatcher {

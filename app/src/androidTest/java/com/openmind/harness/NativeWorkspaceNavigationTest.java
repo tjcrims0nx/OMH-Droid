@@ -254,13 +254,13 @@ public final class NativeWorkspaceNavigationTest {
             openSettings(scenario);
             click("Pair native chat runtime");
             require(By.text("Connect only to your own trusted Harness. Provider keys stay separate."));
-            runtimeTokenDoesNotFollowAddress("Trusted HTTPS origin", "Runtime access token");
+            runtimeTokenDoesNotFollowAddress("Trusted HTTPS origin", "Runtime access token", "Connect");
             require(By.text(Pattern.compile("Connect", Pattern.CASE_INSENSITIVE)));
             click("Cancel");
 
             openSettings(scenario);
             click("Runtime discovery");
-            runtimeTokenDoesNotFollowAddress("HTTPS runtime address", "Discovery token");
+            runtimeTokenDoesNotFollowAddress("HTTPS runtime address", "Discovery token", "Check");
             // The list row and dialog title share a label; check a unique control.
             require(By.text(Pattern.compile("Check", Pattern.CASE_INSENSITIVE)));
             click("Close");
@@ -327,13 +327,31 @@ public final class NativeWorkspaceNavigationTest {
     }
 
     // Use the real dialogs without establishing a connection or transmitting a credential.
-    private void runtimeTokenDoesNotFollowAddress(String addressHint, String tokenHint) {
+    private void runtimeTokenDoesNotFollowAddress(String addressHint, String tokenHint, String dialogAction) {
+        // Wait for the unique real dialog control, then bind both interactions
+        // to its dialog root, never the stale underlying Activity window.
+        require(By.text(Pattern.compile(Pattern.quote(dialogAction),Pattern.CASE_INSENSITIVE)));
         androidx.test.espresso.ViewInteraction address = androidx.test.espresso.Espresso.onView(
-            androidx.test.espresso.matcher.ViewMatchers.withHint(addressHint));
+            org.hamcrest.Matchers.allOf(androidx.test.espresso.matcher.ViewMatchers.withHint(addressHint),
+                androidx.test.espresso.matcher.ViewMatchers.isDisplayed()))
+            .inRoot(androidx.test.espresso.matcher.RootMatchers.isDialog());
         androidx.test.espresso.ViewInteraction token = androidx.test.espresso.Espresso.onView(
-            androidx.test.espresso.matcher.ViewMatchers.withHint(tokenHint));
+            org.hamcrest.Matchers.allOf(androidx.test.espresso.matcher.ViewMatchers.withHint(tokenHint),
+                androidx.test.espresso.matcher.ViewMatchers.isDisplayed()))
+            .inRoot(androidx.test.espresso.matcher.RootMatchers.isDialog());
+        address.check(androidx.test.espresso.assertion.ViewAssertions.matches(
+            androidx.test.espresso.matcher.ViewMatchers.isDisplayed()));
+        token.check((view,missing)->{
+            if(missing!=null) throw missing;
+            assertTrue(view instanceof android.widget.EditText);
+            assertTrue(((android.widget.EditText)view).getTransformationMethod() instanceof android.text.method.PasswordTransformationMethod);
+            assertFalse(view.isSaveEnabled());
+            assertEquals(View.IMPORTANT_FOR_AUTOFILL_NO,view.getImportantForAutofill());
+        });
         address.perform(androidx.test.espresso.action.ViewActions.replaceText("https://first.invalid"));
         token.perform(androidx.test.espresso.action.ViewActions.replaceText("fixture-only"));
+        token.check(androidx.test.espresso.assertion.ViewAssertions.matches(
+            androidx.test.espresso.matcher.ViewMatchers.withText("fixture-only")));
         address.perform(androidx.test.espresso.action.ViewActions.replaceText("https://second.invalid"),
             androidx.test.espresso.action.ViewActions.closeSoftKeyboard());
         token.check(androidx.test.espresso.assertion.ViewAssertions.matches(

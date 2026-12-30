@@ -395,8 +395,10 @@ class MainActivity : Activity() {
     }
 
     private fun secretField(form: LinearLayout, label: String) = field(form, label, "").apply {
-        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
         setSingleLine(true)
+        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        // setSingleLine installs a line transformation; the credential mask must be last.
+        transformationMethod = android.text.method.PasswordTransformationMethod.getInstance()
         isSaveEnabled = false
         importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_NO
         imeOptions = imeOptions or android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING

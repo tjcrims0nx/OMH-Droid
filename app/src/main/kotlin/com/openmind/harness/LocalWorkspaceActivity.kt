@@ -16,6 +16,7 @@ import android.text.Editable
 import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.widget.*
@@ -43,8 +44,16 @@ class LocalWorkspaceActivity:Activity(){
     private lateinit var title:TextView
     private lateinit var file:TextView
     private lateinit var status:TextView
+    private lateinit var root:LinearLayout
+    private lateinit var header:LinearLayout
+    private lateinit var workspaceTitle:TextView
+    private lateinit var editControls:LinearLayout
+    private lateinit var primaryActions:Array<View>
+    private lateinit var secondaryActions:Array<View>
+    private var singleControlRow:Boolean?=null
     private lateinit var body:LinearLayout
     private lateinit var tree:LinearLayout
+    private var imeVisible=false
     private lateinit var scroller:ScrollView
     private lateinit var pane:LinearLayout
     private var checking:AtomicBoolean?=null
@@ -66,20 +75,24 @@ class LocalWorkspaceActivity:Activity(){
         addView(LinearLayout(this@LocalWorkspaceActivity).apply{orientation=LinearLayout.HORIZONTAL;views.forEach{addView(it,LinearLayout.LayoutParams(-2,-2))}})
     }
     private fun build(){
-        val root=column().apply{setBackgroundColor(0xff100d17.toInt());setPadding(dp(8),dp(8),dp(8),dp(8))}
-        root.addView(label("Local coding workspace"));title=label("Projects");root.addView(title)
-        root.addView(row(action("Projects"){projects()},action("+ Project"){newProject()},action("+ File"){newFile("")},action("Import local text"){pickFile()},action("History"){history()},action("Close"){leave{finish()}}))
+        root=column().apply{setBackgroundColor(0xff100d17.toInt());setPadding(dp(8),dp(8),dp(8),dp(8))}
+        header=column();workspaceTitle=label("Local coding workspace");header.addView(workspaceTitle);title=label("Projects");header.addView(title)
+        header.addView(row(action("Projects"){projects()},action("+ Project"){newProject()},action("+ File"){newFile("")},action("Import local text"){pickFile()},action("History"){history()},action("Close"){leave{finish()}}))
+        root.addView(header)
         body=LinearLayout(this);tree=column();scroller=ScrollView(this).apply{addView(tree)};pane=column()
         file=label("Choose a file");pane.addView(file)
         editor=EditText(this).apply{
             tag=EDITOR;contentDescription="Source editor";hint="Source text";inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             setTextColor(ink);typeface=Typeface.MONOSPACE;gravity=Gravity.TOP or Gravity.START;setBackgroundColor(0xff191421.toInt())
             filters=arrayOf(InputFilter.LengthFilter(LocalProjectStore.MAX_BYTES));isSaveEnabled=false
-            importantForAutofill=View.IMPORTANT_FOR_AUTOFILL_NO;imeOptions=EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+            importantForAutofill=View.IMPORTANT_FOR_AUTOFILL_NO
+            imeOptions=EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING or EditorInfo.IME_FLAG_NO_EXTRACT_UI
         }
         pane.addView(editor,LinearLayout.LayoutParams(-1,0,1f))
-        pane.addView(row(action("Review & apply"){review(editor.text.toString())}.apply{tag=REVIEW},action("Reset draft"){leave{setOpened(opened)}},action("Undo last revision"){undo()},action("Paste replacement"){paste()}))
-        pane.addView(row(action("Run static checks"){check()},action("Cancel check"){checking?.let{it.set(true);notice("Cancelling…")}},action("Stage selected text in chat"){stage()}))
+        editControls=column()
+        primaryActions=arrayOf(action("Review & apply"){review(editor.text.toString())}.apply{tag=REVIEW},action("Reset draft"){leave{setOpened(opened)}},action("Undo last revision"){undo()},action("Paste replacement"){paste()})
+        secondaryActions=arrayOf(action("Run static checks"){check()},action("Cancel check"){checking?.let{it.set(true);notice("Cancelling…")}},action("Stage selected text in chat"){stage()})
+        pane.addView(editControls)
         root.addView(body,LinearLayout.LayoutParams(-1,0,1f))
         status=label("On-device files only. No shell or program execution.").apply{tag=STATUS;accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE};root.addView(status)
         editor.addTextChangedListener(object:TextWatcher{
@@ -88,12 +101,61 @@ class LocalWorkspaceActivity:Activity(){
             override fun afterTextChanged(s:Editable?){}
         })
         setContentView(root);arrange()
+        editor.setOnFocusChangeListener{_,_->updateEditingSpace()}
+        // The Activity already uses adjustResize. Do not add duplicate IME insets,
+        // nor detach the focused editor while Android resizes the window.
+        if(android.os.Build.VERSION.SDK_INT>=30){
+            root.setOnApplyWindowInsetsListener{view,insets->
+                imeVisible=insets.isVisible(android.view.WindowInsets.Type.ime())
+                updateEditingSpace()
+                view.onApplyWindowInsets(insets)
+            }
+            root.requestApplyInsets()
+        }else{
+            // API 26–29 expose the visible display frame rather than typed IME insets.
+            root.viewTreeObserver.addOnGlobalLayoutListener{
+                val visible=android.graphics.Rect();root.getWindowVisibleDisplayFrame(visible)
+                imeVisible=visible.height()+dp(128)<dp(resources.configuration.screenHeightDp)
+                updateEditingSpace()
+            }
+        }
+        root.addOnLayoutChangeListener{_,_,_,_,_,_,_,_,_->updateEditingSpace()}
     }
     private fun arrange(){
-        body.removeAllViews();val wide=resources.configuration.screenWidthDp>=720
-        body.orientation=if(wide)LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
-        body.addView(scroller,if(wide)LinearLayout.LayoutParams(dp(240),-1)else LinearLayout.LayoutParams(-1,dp(138)))
-        body.addView(pane,if(wide)LinearLayout.LayoutParams(0,-1,1f)else LinearLayout.LayoutParams(-1,0,1f))
+        val cfg=resources.configuration
+        // A short phone in landscape needs horizontal file navigation as well.
+        val sideBySide=cfg.screenWidthDp>=720 ||
+            (cfg.orientation==Configuration.ORIENTATION_LANDSCAPE && cfg.screenWidthDp>=480)
+        body.orientation=if(sideBySide)LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+        val treeParams=if(sideBySide)LinearLayout.LayoutParams(dp(minOf(240,cfg.screenWidthDp/3)),-1)else LinearLayout.LayoutParams(-1,dp(138))
+        val paneParams=if(sideBySide)LinearLayout.LayoutParams(0,-1,1f)else LinearLayout.LayoutParams(-1,0,1f)
+        if(scroller.parent==null)body.addView(scroller,treeParams)else scroller.layoutParams=treeParams
+        if(pane.parent==null)body.addView(pane,paneParams)else pane.layoutParams=paneParams
+        val shortLandscape=cfg.orientation==Configuration.ORIENTATION_LANDSCAPE &&
+            cfg.screenWidthDp<720 && cfg.screenHeightDp<440
+        workspaceTitle.visibility=if(shortLandscape)View.GONE else View.VISIBLE
+        arrangeEditorActions(shortLandscape)
+        updateEditingSpace()
+    }
+    private fun arrangeEditorActions(single:Boolean){
+        if(singleControlRow==single)return
+        // Keep every action available; compact landscape needs one scrollable
+        // bar instead of two stacked bars. The focused editor never moves.
+        (primaryActions+secondaryActions).forEach{(it.parent as? ViewGroup)?.removeView(it)}
+        editControls.removeAllViews()
+        if(single)editControls.addView(row(*(primaryActions+secondaryActions)))else{
+            editControls.addView(row(*primaryActions));editControls.addView(row(*secondaryActions))
+        }
+        singleControlRow=single
+    }
+    private fun updateEditingSpace(){
+        val compactIme=imeVisible && editor.hasFocus() && resources.configuration.screenWidthDp<720
+        // A 360x640dp phone with the real keyboard open cannot fit the fixed
+        // project tree, headers and all editor chrome. Keep the draft/file and
+        // status mounted, and restore the navigation automatically on IME hide.
+        header.visibility=if(compactIme)View.GONE else View.VISIBLE
+        scroller.visibility=if(compactIme)View.GONE else View.VISIBLE
+        editControls.visibility=if(compactIme && root.height in 1..dp(240))View.GONE else View.VISIBLE
     }
     override fun onConfigurationChanged(c:Configuration){super.onConfigurationChanged(c);arrange()}
     private fun notice(s:String){currentCheckShown=false;status.text=s}
