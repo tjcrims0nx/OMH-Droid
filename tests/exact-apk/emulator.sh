@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Stage and test the exact APK bytes produced by the build job; no Gradle or reinstall.
 set -euo pipefail
+[[ "$#" == 3 || "$#" == 4 ]]
 : "${ANDROID_HOME:?}" "${RUNNER_TEMP:?}" "${GITHUB_SHA:?}" "${GITHUB_ACTIONS:?}"
 [[ "$GITHUB_ACTIONS" == true ]]
 bundle="$(realpath "$1")"
@@ -122,7 +123,11 @@ sha256sum -c "$fixture/evidence.sha256"
 bash tests/mcp-fixture/check-evidence-calls.sh "$fixture/server.log"
 verify_installed after-ordinary
 
-bash tests/exact-apk/install-termux-fixture.sh "$evidence/termux"
+if [[ "$#" == 4 ]]; then
+  bash tests/exact-apk/install-termux-fixture.sh "$evidence/termux" "$4"
+else
+  bash tests/exact-apk/install-termux-fixture.sh "$evidence/termux"
+fi
 timeout --kill-after=10s 5m "${ADB[@]}" shell am instrument -w -r -e class "$termux_class" "$runner" \
   | tr -d '\r' | tee "$evidence/termux/instrumentation.txt"
 python3 tests/exact-apk/verify-instrumentation.py termux "$evidence/termux/instrumentation.txt" "$evidence/termux/TEST-termux.xml"

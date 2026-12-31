@@ -119,6 +119,17 @@ jobs:
           sudo setfacl -m "u:$(id -un):rw" /dev/kvm
           test -r /dev/kvm && test -w /dev/kvm
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'build-tools;35.0.0'
+      - name: Prefetch and verify the pinned Termux fixture before emulator boot
+        run: |
+          set -euo pipefail
+          if bash tests/exact-apk/install-termux-fixture.sh --prefetch "$RUNNER_TEMP/omh-termux-prefetched.apk"; then
+            :
+          else
+            rc=$?
+            mkdir -p exact-evidence
+            printf 'Termux prefetch failed: exit %s\n' "$rc" > exact-evidence/termux-prefetch-failed.txt
+            exit "$rc"
+          fi
       - name: Build the streaming dashboard fixture
         working-directory: harness/frontend-next
         run: npm install --no-audit --no-fund && npm run build
@@ -132,7 +143,7 @@ jobs:
           arch: x86_64
           profile: pixel_6
           emulator-boot-timeout: 1200
-          script: bash tests/exact-apk/emulator.sh exact-input exact-evidence phone
+          script: bash tests/exact-apk/emulator.sh exact-input exact-evidence phone "$RUNNER_TEMP/omh-termux-prefetched.apk"
       - name: Verify exact phone test counts and no skips
         run: |
           set -euo pipefail
@@ -188,6 +199,17 @@ jobs:
           sudo setfacl -m "u:$(id -un):rw" /dev/kvm
           test -r /dev/kvm && test -w /dev/kvm
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'build-tools;35.0.0'
+      - name: Prefetch and verify the pinned Termux fixture before emulator boot
+        run: |
+          set -euo pipefail
+          if bash tests/exact-apk/install-termux-fixture.sh --prefetch "$RUNNER_TEMP/omh-termux-prefetched.apk"; then
+            :
+          else
+            rc=$?
+            mkdir -p exact-evidence
+            printf 'Termux prefetch failed: exit %s\n' "$rc" > exact-evidence/termux-prefetch-failed.txt
+            exit "$rc"
+          fi
       - name: Build the streaming dashboard fixture
         working-directory: harness/frontend-next
         run: npm install --no-audit --no-fund && npm run build
@@ -201,7 +223,7 @@ jobs:
           arch: x86_64
           profile: pixel_tablet
           emulator-boot-timeout: 1200
-          script: bash tests/exact-apk/emulator.sh exact-input exact-evidence tablet
+          script: bash tests/exact-apk/emulator.sh exact-input exact-evidence tablet "$RUNNER_TEMP/omh-termux-prefetched.apk"
       - name: Verify exact tablet test counts and no skips
         run: |
           set -euo pipefail
