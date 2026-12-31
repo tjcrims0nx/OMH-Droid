@@ -10,12 +10,17 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.ListView;
 import android.widget.TextView;
 
 import androidx.test.core.app.ActivityScenario;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
+import androidx.test.uiautomator.By;
+import androidx.test.uiautomator.UiDevice;
+import androidx.test.uiautomator.Until;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -42,6 +47,8 @@ import static androidx.test.espresso.action.ViewActions.longClick;
 import static androidx.test.espresso.assertion.ViewAssertions.matches;
 import static androidx.test.espresso.matcher.RootMatchers.isDialog;
 import static androidx.test.espresso.matcher.ViewMatchers.isDisplayed;
+import static androidx.test.espresso.matcher.ViewMatchers.isDisplayingAtLeast;
+import static androidx.test.espresso.matcher.ViewMatchers.withTagValue;
 import static androidx.test.espresso.matcher.ViewMatchers.withContentDescription;
 import static androidx.test.espresso.matcher.ViewMatchers.withText;
 import static org.hamcrest.Matchers.equalTo;
@@ -548,6 +555,7 @@ public class NativeProviderHttpsTest {
 
     private void chooseFromComposer(ActivityScenario<MainActivity> scenario, SSLSocketFactory pinned) throws Exception {
         JSONObject before = stats(pinned);
+        UiDevice device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation());
         for (String id : new String[]{"a-different-model", MODEL}) {
             scenario.onActivity(a -> {
                 View root = a.getWindow().getDecorView();
@@ -556,10 +564,9 @@ public class NativeProviderHttpsTest {
                 Button trigger = root.findViewWithTag(NativeChatScreen.TAG_MODEL_PICKER);
                 assertTrue(trigger.isShown());
                 assertSame(root.findViewWithTag(NativeChatScreen.TAG_ATTACHMENT).getParent(),trigger.getParent());
-                assertTrue(trigger.performClick());
             });
-            assertTrue(androidx.test.uiautomator.UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
-                .wait(androidx.test.uiautomator.Until.hasObject(androidx.test.uiautomator.By.text(id)),15000L));
+            onView(withTagValue(equalTo((Object) NativeChatScreen.TAG_MODEL_PICKER))).perform(click());
+            assertTrue(device.wait(Until.hasObject(By.text(id)), 15000L));
             String alt = "a-different-model";
             if (id.equals(alt)) {
                 onView(withText(alt)).inRoot(isDialog()).perform(longClick());
@@ -569,17 +576,43 @@ public class NativeProviderHttpsTest {
                 onView(withContentDescription("Favorite, " + alt)).inRoot(isDialog()).perform(longClick());
                 onView(withContentDescription("Recent, " + alt)).inRoot(isDialog()).check(matches(isDisplayed()));
             }
-            androidx.test.espresso.Espresso.onView(androidx.test.espresso.matcher.ViewMatchers.withText(id))
-                .inRoot(androidx.test.espresso.matcher.RootMatchers.isDialog())
-                .perform(androidx.test.espresso.action.ViewActions.click());
+            assertEquals("Long press must not select a model", id.equals(alt) ? MODEL : alt,
+                    activity(scenario, a -> a.prefs.getString("openaimodel", "")));
+            // A long press rebuilds the adapter. Resolve the live row in the focused dialog,
+            // then send one short device tap outside Espresso's main-thread gesture loop.
+            AtomicReference<View> dialogRoot = new AtomicReference<>();
+            int[] point = new int[2];
+            onView(withText(id)).inRoot(isDialog()).check(matches(isDisplayingAtLeast(90)))
+                    .check((row, missing) -> {
+                        if (missing != null) throw missing;
+                        assertTrue(row.hasWindowFocus() && row.isEnabled());
+                        assertTrue(row.getParent() instanceof ListView);
+                        ListView list = (ListView) row.getParent();
+                        int position = list.getPositionForView(row);
+                        assertTrue(position >= 0 && position < list.getCount());
+                        assertTrue(list.isEnabled() && list.getAdapter().isEnabled(position));
+                        assertEquals(id, list.getItemAtPosition(position));
+                        dialogRoot.set(row.getRootView());
+                        row.getLocationOnScreen(point);
+                        point[0] += row.getWidth() / 2;
+                        point[1] += row.getHeight() / 2;
+                    });
+            assertTrue("Inject model tap " + id, device.click(point[0], point[1]));
+            until(scenario, a -> !dialogRoot.get().isAttachedToWindow() && a.hasWindowFocus());
             scenario.onActivity(a -> {
                 View root = a.getWindow().getDecorView();
                 EditText draft = root.findViewWithTag(NativeChatScreen.TAG_COMPOSER);
                 assertEquals("Unsent draft",draft.getText().toString());
+                assertEquals(BASE, a.prefs.getString("openaiurl", ""));
                 assertEquals(id,a.prefs.getString("openaimodel",""));
+                assertEquals("Selection must not toggle favorites",
+                        id.equals(alt) ? java.util.Collections.singleton(alt) : java.util.Collections.emptySet(),
+                        a.prefs.getStringSet("openaifavorites", null));
                 assertTrue(((Button)root.findViewWithTag(NativeChatScreen.TAG_MODEL_PICKER)).getText().toString().contains(id));
                 draft.setText("");
             });
+            String recent = activity(scenario, a -> a.prefs.getString("openairecent", ""));
+            assertEquals(id, new JSONArray(recent).getString(0));
         }
         JSONObject after = stats(pinned);
         assertEquals(before.getInt("catalogs")+2,after.getInt("catalogs"));
@@ -650,6 +683,8 @@ public class NativeProviderHttpsTest {
                 ciphertext=activity(scenario,a -> a.prefs.getString("openaikey",""));
                 seedClipboard(scenario);
                 nativeSend(scenario,INITIAL,true);
+                assertEquals("Selected model reached the authenticated fixture exactly once",
+                        baseline.getInt("calls") + 1, stats(pinned).getInt("calls"));
                 copyReply(scenario,INITIAL);
                 form(scenario,ORIGIN+"/native-provider/redirect",null,BASE,false);
                 assertEquals("Changing the destination requires keys to be re-entered",BASE,
@@ -660,6 +695,7 @@ public class NativeProviderHttpsTest {
                 until(scenario,a -> a.getWindow().getDecorView().findViewWithTag(NativeChatScreen.TAG_SEND)!=null);
                 assertEquals(ciphertext,activity(scenario,a -> a.prefs.getString("openaikey","")));
                 assertEquals(BASE,activity(scenario,a -> a.prefs.getString("openaiurl","")));
+                assertEquals(MODEL,activity(scenario,a -> a.prefs.getString("openaimodel","")));
                 seedClipboard(scenario);
                 nativeSend(scenario,RELAUNCH,true);
                 copyReply(scenario,RELAUNCH);
