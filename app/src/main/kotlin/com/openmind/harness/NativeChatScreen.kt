@@ -23,6 +23,7 @@ import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
+import android.graphics.drawable.StateListDrawable
 import android.graphics.text.LineBreaker
 import android.os.Build
 import android.os.Handler
@@ -125,8 +126,8 @@ class NativeChatScreen(private val activity: Activity, private val actions: Acti
     private val startup: TextView
     private val menu: ImageButton
     private val picker: Button
-    private val attachment: Button
-    private val send: Button
+    private val attachment: ImageButton
+    private val send: ImageButton
     private val newChatButton: ImageButton
     private val draft: EditText
     private val composerOrb: ChromeOrb
@@ -384,8 +385,7 @@ class NativeChatScreen(private val activity: Activity, private val actions: Acti
             setPaddingRelative(dp(6), dp(10), dp(4), dp(10))
         }
         composeRow.addView(draft, LinearLayout.LayoutParams(0, -2, 1f))
-        attachment = button("+", false) { fire("pickAttachment") }.apply {
-            contentDescription = "Attach a file"
+        attachment = composerAction(ComposerIcon.Attach, "Attach a file") { fire("pickAttachment") }.apply {
             tag = TAG_ATTACHMENT
         }
         val tools = row().apply { gravity = Gravity.CENTER_VERTICAL }
@@ -400,8 +400,8 @@ class NativeChatScreen(private val activity: Activity, private val actions: Acti
             ellipsize = TextUtils.TruncateAt.MIDDLE
         }
         tools.addView(modelCaption, LinearLayout.LayoutParams(0, dp(48), 1f))
-        send = button("Send", true, ::sendOrStop).apply { tag = TAG_SEND }
-        tools.addView(send, LinearLayout.LayoutParams(-2, dp(48)))
+        send = composerAction(ComposerIcon.Send, "Send", ::sendOrStop).apply { tag = TAG_SEND }
+        tools.addView(send, LinearLayout.LayoutParams(dp(48), dp(48)))
         draft.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) { refreshControls() }
@@ -506,14 +506,20 @@ class NativeChatScreen(private val activity: Activity, private val actions: Acti
         picker.isEnabled = ready && !busy && providerNames.isNotEmpty()
         modelCaption.isEnabled = picker.isEnabled
         attachment.isEnabled = ready && !busy && attachmentsAllowed
-        attachment.alpha = if (attachment.isEnabled) 1f else .48f
-        attachment.contentDescription = if (attachmentsAllowed) "Attach a file"
+        val attachmentLabel = if (attachmentsAllowed) "Attach a file"
             else "Attachments unavailable for the current workspace state"
+        if (!TextUtils.equals(attachment.contentDescription, attachmentLabel)) {
+            attachment.contentDescription = attachmentLabel
+            attachment.tooltipText = attachmentLabel
+        }
         newChatButton.isEnabled = ready && !busy
         send.isEnabled = ready && (busy || draft.text.toString().trim { it <= ' ' }.isNotEmpty() || attachments.childCount > 0)
-        send.alpha = if (send.isEnabled) 1f else .48f
         val caption = if (busy) "Stop" else "Send"
-        if (!TextUtils.equals(send.text, caption)) send.text = caption
+        if (!TextUtils.equals(send.contentDescription, caption)) {
+            send.contentDescription = caption
+            send.tooltipText = caption
+            send.setImageDrawable(composerGlyph(if (busy) ComposerIcon.Stop else ComposerIcon.Send))
+        }
     }
 
     private fun sendOrStop() {
@@ -974,6 +980,92 @@ class NativeChatScreen(private val activity: Activity, private val actions: Acti
             @Deprecated("Legacy Drawable format API") override fun getOpacity() = PixelFormat.TRANSLUCENT
         })
         setOnClickListener { action() }
+    }
+
+    private enum class ComposerIcon { Attach, Send, Stop }
+
+    /** These are native 48dp circular buttons; the 20dp glyph is independent of hit size. */
+    private fun composerAction(icon: ComposerIcon, name: String, action: () -> Unit) = ImageButton(activity).apply {
+        val attach = icon == ComposerIcon.Attach
+        background = StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_enabled), composerCircle(attach, true))
+            addState(intArrayOf(), composerCircle(attach, false))
+        }
+        backgroundTintList = null
+        imageTintList = null
+        stateListAnimator = null
+        minimumWidth = dp(48); minimumHeight = dp(48)
+        setPadding(0, 0, 0, 0)
+        scaleType = ImageView.ScaleType.CENTER
+        contentDescription = name
+        tooltipText = name
+        setImageDrawable(composerGlyph(icon))
+        setOnClickListener { action() }
+    }
+
+    private fun composerCircle(attach: Boolean, enabled: Boolean): Drawable {
+        val circle = if (attach) GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            if (enabled) intArrayOf(0xff292230.toInt(), 0xff20182a.toInt())
+            else intArrayOf(0xff241e2b.toInt(), 0xff1b1623.toInt())
+        ).apply {
+            setStroke(dp(1).coerceAtLeast(1), if (enabled) 0xff6f5d82.toInt() else 0xff493958.toInt())
+        } else GradientDrawable().apply {
+            setColor(if (enabled) 0xffbd91e8.toInt() else 0xff624878.toInt())
+            if (!enabled) setStroke(dp(1).coerceAtLeast(1), 0xff765b89.toInt())
+        }
+        circle.shape = GradientDrawable.OVAL
+        if (!enabled) return circle
+        val mask = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(-1) }
+        return RippleDrawable(ColorStateList.valueOf(0x33f3e9ff), circle, mask)
+    }
+
+    /** Small vector symbols, rendered locally without icon fonts or drawable assets. */
+    private fun composerGlyph(icon: ComposerIcon) = object : Drawable() {
+        private val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = if (icon == ComposerIcon.Attach) 0xfff3e9ff.toInt() else 0xff211329.toInt()
+            strokeWidth = 2.2f
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+        override fun getIntrinsicWidth() = dp(20)
+        override fun getIntrinsicHeight() = dp(20)
+        override fun isStateful() = true
+        override fun onStateChange(state: IntArray): Boolean {
+            val enabled = state.contains(android.R.attr.state_enabled)
+            val color = when {
+                icon == ComposerIcon.Attach && enabled -> 0xfff3e9ff.toInt()
+                icon == ComposerIcon.Attach -> 0xffbcb2c8.toInt()
+                enabled -> 0xff211329.toInt()
+                else -> 0xffe6d7f4.toInt()
+            }
+            if (ink.color == color) return false
+            ink.color = color
+            invalidateSelf()
+            return true
+        }
+        override fun draw(canvas: Canvas) {
+            if (bounds.isEmpty) return
+            val save = canvas.save()
+            canvas.translate(bounds.left.toFloat(), bounds.top.toFloat())
+            canvas.scale(bounds.width() / 20f, bounds.height() / 20f)
+            when (icon) {
+                ComposerIcon.Attach -> {
+                    canvas.drawLine(10f, 3.5f, 10f, 16.5f, ink)
+                    canvas.drawLine(3.5f, 10f, 16.5f, 10f, ink)
+                }
+                ComposerIcon.Send -> {
+                    canvas.drawLine(10f, 16.5f, 10f, 3.5f, ink)
+                    canvas.drawLine(10f, 3.5f, 4f, 9.5f, ink)
+                    canvas.drawLine(10f, 3.5f, 16f, 9.5f, ink)
+                }
+                ComposerIcon.Stop -> canvas.drawRoundRect(4.5f, 4.5f, 15.5f, 15.5f, 1.5f, 1.5f, ink)
+            }
+            canvas.restoreToCount(save)
+        }
+        override fun setAlpha(alpha: Int) { ink.alpha = alpha; invalidateSelf() }
+        override fun setColorFilter(colorFilter: ColorFilter?) { ink.colorFilter = colorFilter; invalidateSelf() }
+        @Deprecated("Legacy Drawable format API") override fun getOpacity() = PixelFormat.TRANSLUCENT
     }
 
     private fun button(name: String, primary: Boolean, action: () -> Unit) = Button(activity).apply {

@@ -3,6 +3,7 @@ package com.openmind.harness;
 import android.content.Context;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
+import android.graphics.Rect;
 import android.view.Surface;
 import android.os.SystemClock;
 import android.widget.TextView;
@@ -466,31 +467,42 @@ public class SmokeTest {
             throws Exception {
         long deadline = SystemClock.uptimeMillis() + 20000;
         do {
-            android.graphics.Point p = onActivity(scenario, a -> {
+            Rect button = onActivity(scenario, a -> {
                 View v = tag(a, NativeChatScreen.TAG_SEND);
-                if (v == null || !v.isEnabled()) return null;
+                if (v == null || !v.isEnabled() || v.getWidth() == 0 || v.getHeight() == 0) return null;
                 int[] xy = new int[2]; v.getLocationOnScreen(xy);
-                return new android.graphics.Point(xy[0] + v.getWidth() / 5, xy[1] + v.getHeight() / 4);
+                int side = Math.round(48 * a.getResources().getDisplayMetrics().density);
+                org.junit.Assert.assertTrue("send hit target is at least 48dp", v.getWidth() >= side && v.getHeight() >= side);
+                org.junit.Assert.assertEquals("send target remains circular", v.getWidth(), v.getHeight());
+                return new Rect(xy[0], xy[1], xy[0] + v.getWidth(), xy[1] + v.getHeight());
             });
             Bitmap frame = InstrumentationRegistry.getInstrumentation().getUiAutomation().takeScreenshot();
             if (frame != null) {
-                if (p != null && p.x >= 0 && p.y >= 0
-                        && p.x < frame.getWidth() && p.y < frame.getHeight()
+                if (button != null && button.left >= 0 && button.top >= 0
+                        && button.right <= frame.getWidth() && button.bottom <= frame.getHeight()
                         && landscape == (frame.getWidth() > frame.getHeight())) {
-                    // The desktop enabled send button is #d5a4ff. Require its filled pixels at the
-                    // new viewport position, not just an orientation-correct screenshot size.
-                    int pixel = frame.getPixel(p.x, p.y);
-                    if (Math.abs(android.graphics.Color.red(pixel) - 213) < 12
-                            && Math.abs(android.graphics.Color.green(pixel) - 164) < 12
-                            && Math.abs(android.graphics.Color.blue(pixel) - 255) < 12) {
-                        return frame;
-                    }
+                    // New solid purple circle (#bd91e8): sample inside the circular fill
+                    // and outside its top-left arc in the real, rotated emulator framebuffer.
+                    int fillX = button.left + button.width() / 4, fillY = button.centerY();
+                    if (isComposerSendFill(frame.getPixel(fillX, fillY))
+                            && !isComposerSendFill(frame.getPixel(button.left + 1, button.top + 1))) return frame;
                 }
                 frame.recycle();
             }
             SystemClock.sleep(250);
         } while (SystemClock.uptimeMillis() < deadline);
         throw new AssertionError("Send button never appeared at its expected position in the emulator framebuffer");
+    }
+
+    private static boolean isComposerSendFill(int pixel) {
+        return Math.abs(android.graphics.Color.red(pixel) - 189) < 12
+                && Math.abs(android.graphics.Color.green(pixel) - 145) < 12
+                && Math.abs(android.graphics.Color.blue(pixel) - 232) < 12;
+    }
+
+    private static boolean sendControlLabel(MainActivity activity, String expected) {
+        View send = tag(activity, NativeChatScreen.TAG_SEND);
+        return send instanceof android.widget.ImageButton && expected.contentEquals(send.getContentDescription());
     }
 
     private void captureRotation(ActivityScenario<MainActivity> scenario, boolean landscape, String stage)
@@ -1236,9 +1248,9 @@ public class SmokeTest {
                 tapNative(scenario, NativeChatScreen.TAG_SEND);
                 nativeGate("stop", "start");
                 untilNative(scenario, a -> a.busy && withText(screen(a), "Partial response before Stop.") != null
-                        && withText(screen(a), "Stop") != null, "stop is available during a real provider stream");
+                        && sendControlLabel(a, "Stop") && tag(a, NativeChatScreen.TAG_SEND).isEnabled(), "stop is available during a real provider stream");
                 tapNative(scenario, NativeChatScreen.TAG_SEND);
-                untilNative(scenario, a -> !a.busy && withText(screen(a), "Stop") == null
+                untilNative(scenario, a -> !a.busy && sendControlLabel(a, "Send")
                         && tag(a, NativeChatScreen.TAG_THINKING) == null, "cancel returns controls to idle");
                 nativeGate("stop", "end");
                 // Sending a second fixture request ensures late provider callbacks cannot overwrite it.
@@ -1262,7 +1274,7 @@ public class SmokeTest {
             typeNative(scenario, "Native provider error");
             tapNative(scenario, NativeChatScreen.TAG_SEND);
             untilNative(scenario, a -> !a.busy && a.history.toString().contains("Native provider error")
-                    && withText(screen(a), "Stop") == null && tag(a, NativeChatScreen.TAG_THINKING) == null,
+                    && sendControlLabel(a, "Send") && tag(a, NativeChatScreen.TAG_THINKING) == null,
                     "failed provider returns composer to idle");
             org.junit.Assert.assertFalse(onActivity(scenario, a -> a.history.toString().contains("TEST ONLY")));
             screenshot("native-chat-provider-error");

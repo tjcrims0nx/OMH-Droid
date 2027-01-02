@@ -9,6 +9,15 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.TextView;
 import androidx.test.core.app.ActivityScenario;
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry;
+import androidx.test.runner.lifecycle.Stage;
+import androidx.test.uiautomator.By;
+import androidx.test.uiautomator.BySelector;
+import androidx.test.uiautomator.UiDevice;
+import androidx.test.uiautomator.UiObject2;
+import androidx.test.uiautomator.Until;
+import java.util.function.Consumer;
+import java.util.regex.Pattern;
 import java.util.concurrent.atomic.AtomicBoolean;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
@@ -175,6 +184,183 @@ public class McpHttpsIntegrationTest {
         }
         checkAuthenticatedPanel(trust);
         checkLabPanel(trust);
+        checkLabNativeTaps(trust);
+    }
+
+    // User navigation and every Lab action below are actual UiAutomator input
+    // taps. Test-only field initialization and invariant probes use the resumed
+    // Activity, which is intentionally NOT claimed as keyboard-entry evidence.
+    private static BySelector labButton(String title) {
+        return By.text(Pattern.compile(Pattern.quote(title), Pattern.CASE_INSENSITIVE));
+    }
+
+    private static UiObject2 labElement(UiDevice device, BySelector selector) {
+        UiObject2 target = device.wait(Until.findObject(selector), 4000);
+        if (target != null && !target.getVisibleBounds().isEmpty()) return target;
+        // Actual native swipe gestures, bounded to the Lab scroll viewport.
+        // In particular the result TextView may be below the phone fold.
+        UiObject2 scroll = device.findObject(By.clazz("android.widget.ScrollView"));
+        if (scroll != null && device.getCurrentPackageName().equals("com.openmind.harness")) {
+            android.graphics.Rect viewport = scroll.getVisibleBounds();
+            int x = viewport.centerX(), upper = viewport.top + viewport.height() / 4;
+            int lower = viewport.bottom - viewport.height() / 4;
+            for (boolean down : new boolean[]{true, false}) {
+                for (int i = 0; i < 4; i++) {
+                    assertTrue(device.swipe(x, down ? lower : upper, x, down ? upper : lower, 30));
+                    target = device.wait(Until.findObject(selector), 800);
+                    if (target != null && !target.getVisibleBounds().isEmpty()) return target;
+                }
+            }
+        }
+        target = device.wait(Until.findObject(selector), 8000);
+        assertNotNull("Missing actual native Lab control", target);
+        assertTrue("Native Lab target clipped", !target.getVisibleBounds().isEmpty());
+        return target;
+    }
+
+    private static void labTap(UiDevice device, String title) {
+        UiObject2 target = labElement(device, labButton(title));
+        assertTrue("Actual Lab control disabled", target.isEnabled());
+        android.graphics.Rect hit = target.getVisibleBounds();
+        assertTrue("Actual Lab control clipped", !hit.isEmpty());
+        assertTrue("Actual Lab tap not dispatched", device.click(hit.centerX(), hit.centerY()));
+    }
+
+    private static void onVisibleLab(Consumer<McpEvidenceActivity> work) {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+            McpEvidenceActivity selected = null;
+            for (android.app.Activity candidate : ActivityLifecycleMonitorRegistry.getInstance()
+                    .getActivitiesInStage(Stage.RESUMED)) {
+                if (candidate instanceof McpEvidenceActivity) {
+                    assertTrue("More than one resumed Lab activity", selected == null);
+                    selected = (McpEvidenceActivity) candidate;
+                }
+            }
+            assertNotNull("No resumed Lab activity", selected);
+            work.accept(selected);
+        });
+    }
+
+    private static void nativeLabFields(String path, String bearer) {
+        onVisibleLab(a -> {
+            View root = a.findViewById(android.R.id.content);
+            field(root, "MCP HTTPS endpoint").setText("https://127.0.0.1:18443/" + path);
+            field(root, "Bridge bearer token (session only)").setText(bearer);
+        });
+    }
+
+    private static void checkNoNativeLabCounts() {
+        onVisibleLab(a -> {
+            View root = a.findViewById(android.R.id.content);
+            assertTrue(find(root, v -> v instanceof TextView &&
+                    ((TextView)v).getText().toString().contains("Reported review records:")) == null);
+            assertTrue(find(root, v -> v instanceof TextView &&
+                    ((TextView)v).getText().toString().contains("PRIVATE_SENTINEL")) == null);
+            assertEquals("", field(root, "Bridge bearer token (session only)").getText().toString());
+        });
+    }
+
+    private static void nativeLabControl(SSLSocketFactory trust, String path) throws Exception {
+        // This authenticated test-only endpoint observes/releases exactly the
+        // received disposable fixture request, never product or model traffic.
+        long deadline = SystemClock.elapsedRealtime() + 4000;
+        do {
+            HttpsURLConnection c = (HttpsURLConnection) new URL("https://127.0.0.1:18443/__lab/" + path).openConnection();
+            try {
+                c.setSSLSocketFactory(trust);
+                c.setInstanceFollowRedirects(false);
+                c.setRequestMethod("POST");
+                c.setRequestProperty("Authorization", "Bearer local-evidence-fixture");
+                c.setConnectTimeout(1000); c.setReadTimeout(1000);
+                int status = c.getResponseCode();
+                if (status == 204) return;
+                assertEquals("Unexpected synthetic-only fixture phase", 409, status);
+            } finally { c.disconnect(); }
+            SystemClock.sleep(50);
+        } while (SystemClock.elapsedRealtime() < deadline);
+        fail("Synthetic Lab phase was not observed before the fixed deadline");
+    }
+
+    private static void nativeLabNavigate(UiDevice device) {
+        if (device.wait(Until.findObject(labButton("Lab workspace")), 2000) == null) {
+            UiObject2 menu = labElement(device, By.desc("Navigation menu"));
+            android.graphics.Rect hit = menu.getVisibleBounds();
+            assertTrue("Navigation control not hittable", !hit.isEmpty());
+            assertTrue(device.click(hit.centerX(), hit.centerY()));
+        }
+        labTap(device, "Lab workspace");
+        labElement(device, By.text("Setup required. No evidence endpoint connected."));
+    }
+
+    private static void nativeLabApprove(UiDevice device) {
+        labTap(device, "Read aggregate totals");
+        labElement(device, By.text("Approve one read-only MCP call?"));
+        labTap(device, "Approve once");
+    }
+
+    private static void checkLabNativeTaps(SSLSocketFactory trust) throws Exception {
+        UiDevice device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation());
+        SSLSocketFactory previous = HttpsURLConnection.getDefaultSSLSocketFactory();
+        try {
+            HttpsURLConnection.setDefaultSSLSocketFactory(trust);
+            // Start the actual chat Activity and enter Lab through its visible
+            // phone menu/tablet sidebar, not an Intent directly to Lab.
+            try (ActivityScenario<MainActivity> chat = ActivityScenario.launch(MainActivity.class)) {
+                nativeLabNavigate(device);
+                nativeLabFields("evidence-lab-native-json", "wrong-fixture");
+                labTap(device, "Connect");
+                labElement(device, By.text("Could not discover tools. Check the endpoint, token and certificate."));
+                assertTrue(!device.hasObject(labButton("Read aggregate totals")));
+                checkNoNativeLabCounts();
+
+                nativeLabFields("evidence-lab-native-json", "local-evidence-fixture");
+                labTap(device, "Connect"); labElement(device, labButton("Read aggregate totals"));
+                checkNoNativeLabCounts();
+                labTap(device, "Read aggregate totals"); labElement(device, By.text("Approve one read-only MCP call?"));
+                labTap(device, "Cancel"); checkNoNativeLabCounts();
+                nativeLabApprove(device);
+                labElement(device, By.textContains("Reported review records: 6"));
+                // A second refresh on the same session must demand fresh
+                // consent. The exact fixture ledger rejects automatic replay.
+                labTap(device, "Read aggregate totals"); labElement(device, By.text("Approve one read-only MCP call?"));
+                labTap(device, "Cancel");
+                nativeLabApprove(device);
+                labElement(device, By.textContains("Reported review records: 6"));
+                labTap(device, "Disconnect"); labElement(device, By.text("Disconnected."));
+                checkNoNativeLabCounts();
+
+                nativeLabFields("evidence-lab-delayed-json", "local-evidence-fixture");
+                labTap(device, "Connect"); labElement(device, labButton("Read aggregate totals"));
+                nativeLabApprove(device); labElement(device, By.text("Running approved tool…"));
+                nativeLabControl(trust, "started");
+                labTap(device, "Disconnect"); labElement(device, By.text("Disconnected."));
+                checkNoNativeLabCounts();
+                nativeLabControl(trust, "release"); nativeLabControl(trust, "finished");
+                // The single worker can issue DELETE only after the delayed read finishes.
+                nativeLabControl(trust, "closed");
+                // Disconnect is local generation invalidation, NOT a proof
+                // that an already-dispatched HTTP request was wire-aborted.
+                assertTrue(!device.hasObject(labButton("Read aggregate totals")));
+                checkNoNativeLabCounts();
+
+                nativeLabFields("evidence-lab-native-json", "local-evidence-fixture");
+                labTap(device, "Connect"); labElement(device, labButton("Read aggregate totals"));
+                checkNoNativeLabCounts(); nativeLabApprove(device);
+                labElement(device, By.textContains("Reported review records: 6"));
+                labTap(device, "Disconnect"); labElement(device, By.text("Disconnected."));
+                nativeLabFields("evidence-lab-native-invalid-json", "local-evidence-fixture");
+                labTap(device, "Connect"); labElement(device, labButton("Read aggregate totals"));
+                nativeLabApprove(device);
+                labElement(device, By.textContains("Invalid or unsupported aggregate evidence. No counts shown."));
+                checkNoNativeLabCounts();
+                labTap(device, "Back to chat");
+                assertTrue(device.wait(Until.gone(labButton("Back to chat")), 15000));
+                nativeLabNavigate(device); checkNoNativeLabCounts();
+                assertTrue(!device.hasObject(labButton("Read aggregate totals")));
+                labTap(device, "Back to chat");
+                assertTrue(device.wait(Until.gone(labButton("Back to chat")), 15000));
+            }
+        } finally { HttpsURLConnection.setDefaultSSLSocketFactory(previous); }
     }
 
     // The existing private evidence Activity has a distinct Lab-only mode. Provision
