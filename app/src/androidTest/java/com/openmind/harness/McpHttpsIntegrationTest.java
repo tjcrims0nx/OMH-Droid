@@ -174,6 +174,88 @@ public class McpHttpsIntegrationTest {
             });
         }
         checkAuthenticatedPanel(trust);
+        checkLabPanel(trust);
+    }
+
+    // The existing private evidence Activity has a distinct Lab-only mode. Provision
+    // through the same real HTTPS client, never through a test-only result setter.
+    private static void checkLabPanel(SSLSocketFactory trust) {
+        final String tokenHint = "Bridge bearer token (session only)";
+        android.content.Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        android.content.Intent route = new android.content.Intent(context, McpEvidenceActivity.class)
+                .putExtra(McpEvidenceActivity.EXTRA_LAB_ONLY, true);
+        SSLSocketFactory previous = HttpsURLConnection.getDefaultSSLSocketFactory();
+        try {
+            HttpsURLConnection.setDefaultSSLSocketFactory(trust);
+            try (ActivityScenario<McpEvidenceActivity> screen = ActivityScenario.launch(route)) {
+                awaitText(screen, "Setup required. No evidence endpoint connected.", false);
+                screen.onActivity(activity -> {
+                    View root = activity.findViewById(android.R.id.content);
+                    assertTrue(!hasTool(root, "Read aggregate totals"));
+                    assertTrue(!hasTool(root, "Bridge status"));
+                });
+                String[] paths = {"evidence-auth-json", "evidence-lab-json", "evidence-lab-invalid-json"};
+                for (String path : paths) {
+                    String endpoint = "https://127.0.0.1:18443/" + path;
+                    screen.onActivity(activity -> {
+                        View root = activity.findViewById(android.R.id.content);
+                        field(root, "MCP HTTPS endpoint").setText(endpoint);
+                        click(root, "Connect");
+                        assertNotNull(field(root, tokenHint).getError());
+                        assertTrue(!hasTool(root, "Read aggregate totals"));
+                        field(root, tokenHint).setText("local-evidence-fixture");
+                        click(root, "Connect");
+                    });
+                    awaitText(screen, "Connected. Approve a read-only aggregate refresh.", false);
+                    screen.onActivity(activity -> {
+                        View root = activity.findViewById(android.R.id.content);
+                        assertTrue(hasTool(root, "Read aggregate totals"));
+                        for (String title : new String[]{"Bridge status","List runs","Run summary","Pending reviews","Compare runs"})
+                            assertTrue("Lab exposed a general evidence tool", !hasTool(root, title));
+                        assertEquals("", field(root, tokenHint).getText().toString());
+                        click(root, "Read aggregate totals");
+                        assertNotNull(find(activity.dialog.getWindow().getDecorView(),
+                                view -> view instanceof TextView && ((TextView)view).getText().toString()
+                                        .contains("Endpoint: " + endpoint + "\nTool: omjb_status\nArguments: {}")));
+                        activity.dialog.getButton(AlertDialog.BUTTON_NEGATIVE).performClick();
+                        assertTrue(find(root, v -> v instanceof TextView
+                                && ((TextView)v).getText().toString().contains("Reported review records:")) == null);
+                        click(root, "Read aggregate totals");
+                        activity.dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+                    });
+                    if (path.equals("evidence-auth-json")) {
+                        awaitText(screen, "Matched-pair evidence unavailable for this store.", true);
+                    } else if (path.equals("evidence-lab-json")) {
+                        awaitText(screen, "Reported review records: 6", true);
+                        awaitText(screen, "Factual review flagged: 1", true);
+                        awaitText(screen, "Blocked: 1", true);
+                        awaitText(screen, "Incomplete or error: 1", true);
+                        awaitText(screen, "Weak control: 1", true);
+                        awaitText(screen, "Other reviewed (unclassified): 2", true);
+                        awaitText(screen, "Pending review: 2", true);
+                        awaitText(screen, "not verified factual accuracy", true);
+                    } else {
+                        awaitText(screen, "Invalid or unsupported aggregate evidence. No counts shown.", true);
+                        screen.onActivity(activity -> assertTrue(find(activity.findViewById(android.R.id.content),
+                                v -> v instanceof TextView && ((TextView)v).getText().toString()
+                                        .contains("Reported review records:")) == null));
+                    }
+                    screen.onActivity(activity -> {
+                        View root = activity.findViewById(android.R.id.content);
+                        assertTrue(find(root, v -> v instanceof TextView && (
+                                ((TextView)v).getText().toString().contains("PRIVATE_SENTINEL") ||
+                                ((TextView)v).getText().toString().contains("local-evidence-fixture") ||
+                                ((TextView)v).getText().toString().contains("matched_pair_review"))) == null);
+                        click(root, "Disconnect");
+                        assertTrue(!hasTool(root, "Read aggregate totals"));
+                        assertTrue(find(root, v -> v instanceof TextView && ((TextView)v).getText().toString()
+                                .contains("Reported review records:")) == null);
+                    });
+                }
+            }
+        } finally {
+            HttpsURLConnection.setDefaultSSLSocketFactory(previous);
+        }
     }
 
     private static EditText field(View root, String hint) {

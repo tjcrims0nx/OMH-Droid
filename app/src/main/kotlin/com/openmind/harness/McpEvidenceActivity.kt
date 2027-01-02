@@ -21,6 +21,8 @@ class McpEvidenceActivity : Activity() {
     private class Tool(val id: String, val title: String, vararg val arguments: String)
 
     companion object {
+        const val EXTRA_LAB_ONLY = "com.openmind.harness.extra.LAB_ONLY"
+        private val LAB_TOOL = Tool("omjb_status", "Read aggregate totals")
         private val TOOLS = listOf(
             Tool("omjb_status", "Bridge status"),
             Tool("omjb_list_runs", "List runs", "limit"),
@@ -31,6 +33,8 @@ class McpEvidenceActivity : Activity() {
         private const val RESULT_LIMIT = 12_000
     }
 
+    private var labOnly = false
+    private fun allowedTools() = if (labOnly) listOf(LAB_TOOL) else TOOLS
     private val worker = Executors.newSingleThreadExecutor()
 
     // Only same-process debug instrumentation supplies this factory before connecting.
@@ -43,7 +47,7 @@ class McpEvidenceActivity : Activity() {
     private val events = ArrayDeque<String>()
     private enum class Event { Connected, Denied, Approved, Completed, Failed, Disconnected }
     private fun record(event: Event, tool: String? = null) {
-        val label = TOOLS.firstOrNull { it.id == tool }?.title
+        val label = allowedTools().firstOrNull { it.id == tool }?.title
         val time = android.text.format.DateFormat.getTimeFormat(this).format(java.util.Date())
         events.addFirst("$time · " + event.name + (label?.let { " · $it" } ?: ""))
         if (events.size > 30) events.removeLast()
@@ -60,6 +64,7 @@ class McpEvidenceActivity : Activity() {
 
     public override fun onCreate(state: Bundle?) {
         super.onCreate(state)
+        labOnly = intent.getBooleanExtra(EXTRA_LAB_ONLY, false)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         val scroll = ScrollView(this)
         val form = LinearLayout(this).apply {
@@ -70,11 +75,12 @@ class McpEvidenceActivity : Activity() {
         scroll.addView(form)
         setContentView(scroll)
         button(form, "Back to chat", ::finish)
-        label(form, "MCP evidence").apply {
+        label(form, if (labOnly) "Lab workspace" else "MCP evidence").apply {
             textSize = 24f
             setTextColor(0xffcb9bff.toInt())
         }
         label(form, "Read-only tools. Every request needs your approval.")
+        if (labOnly) label(form, "Aggregate evidence from your own trusted HTTPS MCP endpoint. On-device Lab storage is not included.")
         endpoint = EditText(this).apply {
             setSingleLine(true)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
@@ -101,10 +107,19 @@ class McpEvidenceActivity : Activity() {
             disconnect()
             status.text = "Disconnected."
         }
-        status = label(form, "")
+        status = label(form, if (labOnly) "Setup required. No evidence endpoint connected." else "")
         tools = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         form.addView(tools)
-        result = label(form, "").apply { setTextIsSelectable(true) }
+        result = label(form, "").apply {
+            setTextIsSelectable(!labOnly)
+            if (labOnly) {
+                textSize = 16f
+                setTextColor(0xfff3eff8.toInt())
+                val pad = Math.round(12 * resources.displayMetrics.density)
+                setPadding(pad, pad, pad, pad)
+                setBackgroundColor(0xff241d30.toInt())
+            }
+        }
         label(form, "Activity this session")
         activityLog = label(form, "")
         controls()
@@ -142,13 +157,17 @@ class McpEvidenceActivity : Activity() {
                 || uri.toString().length > 512
             ) throw IllegalArgumentException()
             url = uri.toURL()
-            val factory = if (BuildConfig.DEBUG) fixtureClient else null
+            val factory = if (BuildConfig.DEBUG && !labOnly) fixtureClient else null
             val token = credential.text.toString().takeIf { it.isNotEmpty() }
+            if (labOnly && token == null) {
+                credential.error = "Enter your bridge bearer token to connect."
+                return
+            }
             if (token != null && (token.length > 4096 || !token.matches(Regex("[A-Za-z0-9._~+/-]+=*")))) {
                 credential.error = "Enter a valid bearer token."
                 return
             }
-            next = factory?.create(url) ?: McpDiscoveryClient(url, bearer = token)
+            next = factory?.create(url) ?: McpDiscoveryClient(url, bearer = token, strictLabJson = labOnly)
             credential.text.clear()
         } catch (_: Exception) {
             endpoint.error = "Enter an HTTPS endpoint without credentials, a query or a fragment."
@@ -161,15 +180,15 @@ class McpEvidenceActivity : Activity() {
         worker.execute {
             try {
                 next.discover()
-                val names = next.discoveredEvidenceTools()
+                val names = next.discoveredEvidenceTools().intersect(allowedTools().map { it.id }.toSet())
                 runOnUiThread {
                     if (client !== next) return@runOnUiThread
-                    for (tool in TOOLS) if (tool.id in names) button(tools, tool.title) { arguments(next, url, tool) }
+                    for (tool in allowedTools()) if (tool.id in names) button(tools, tool.title) { arguments(next, url, tool) }
                     busy = false
                     controls()
                     record(Event.Connected)
                     status.text = if (names.isEmpty()) "No supported evidence tools. Disconnect to try another endpoint."
-                        else "Connected. Choose a read-only tool."
+                        else if (labOnly) "Connected. Approve a read-only aggregate refresh." else "Connected. Choose a read-only tool."
                 }
             } catch (_: Exception) {
                 runOnUiThread {
@@ -225,7 +244,7 @@ class McpEvidenceActivity : Activity() {
     }
 
     private fun approve(current: McpDiscoveryClient, url: URL, name: String, values: JSONObject) {
-        if (client !== current || busy) return
+        if (client !== current || busy || labOnly && (name != LAB_TOOL.id || values.length() != 0)) return
         val destination = url.toExternalForm()
         val arguments = values.toString()
         val prompt = AlertDialog.Builder(this).setTitle("Approve one read-only MCP call?")
@@ -241,7 +260,7 @@ class McpEvidenceActivity : Activity() {
     }
 
     private fun runTool(current: McpDiscoveryClient, url: String, name: String, values: JSONObject, arguments: String) {
-        if (client !== current || busy) return
+        if (client !== current || busy || labOnly && (name != LAB_TOOL.id || arguments != "{}")) return
         busy = true
         result.text = ""
         record(Event.Approved, name)
@@ -252,6 +271,18 @@ class McpEvidenceActivity : Activity() {
             try {
                 val reply = current.callEvidenceTool(name, values) { target, tool, args ->
                     client === current && url == target.toExternalForm() && name == tool && arguments == args
+                }
+                if (labOnly) {
+                    val aggregate = LabAggregateStatus.fromResult(reply)
+                    runOnUiThread {
+                        if (client !== current) return@runOnUiThread
+                        busy = false
+                        controls()
+                        record(if (aggregate.valid) Event.Completed else Event.Failed, name)
+                        status.text = aggregate.status
+                        result.text = aggregate.text
+                    }
+                    return@execute
                 }
                 val content = reply.getJSONArray("content")
                 val text = StringBuilder()

@@ -246,6 +246,16 @@ public final class NativeWorkspaceNavigationTest {
                     device.wait(Until.gone(By.text("Read-only tools. Every request needs your approval.")), WAIT_MS));
             verifyProvider(scenario, wide);
 
+            // Dedicated Lab entry in the tablet sidebar and phone navigation.
+            if (!wide) tap(scenario, NativeChatScreen.TAG_MENU);
+            click("Lab workspace");
+            require(By.text("Setup required. No evidence endpoint connected."));
+            require(By.text("Aggregate evidence from your own trusted HTTPS MCP endpoint. On-device Lab storage is not included."));
+            click("Back to chat");
+            assertTrue("Lab closes back to the original chat",
+                    device.wait(Until.gone(By.text("Setup required. No evidence endpoint connected.")), WAIT_MS));
+            verifyProvider(scenario, wide);
+
             openSettings(scenario);
             click("Open paired workspace");
             require(By.text("Connect to live dashboard"));

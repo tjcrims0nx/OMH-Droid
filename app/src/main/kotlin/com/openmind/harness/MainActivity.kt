@@ -343,6 +343,8 @@ class MainActivity : Activity() {
             "state" -> publish(false)
             "settings" -> showSettings()
             "localWorkspace" -> openLocalWorkspace()
+            "labWorkspace" -> if (!busy) startActivity(Intent(this, McpEvidenceActivity::class.java)
+                .putExtra(McpEvidenceActivity.EXTRA_LAB_ONLY, true))
             "runtime" -> checkRuntime()
             "pair" -> pairRuntime()
             "newChat" -> newChat()

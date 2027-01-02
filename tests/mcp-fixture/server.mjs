@@ -12,6 +12,17 @@ const [key, cert] = process.argv.slice(2);
 const sessions = new Map();
 const modes = new Map([['/json', 'omh-json-status'], ['/sse', 'omh-sse-status']]);
 const evidenceModes = new Set(['/evidence-json', '/evidence-sse', '/evidence-auth-json']);
+// Synthetic aggregate-only fixtures, never model inference or a live server.
+const labModes = new Set(['/evidence-lab-json', '/evidence-lab-invalid-json']);
+for (const mode of labModes) evidenceModes.add(mode);
+const labStatus = {
+  configured: true, read_only: true, runs: 2, observations: 2,
+  guard_evaluation: { runs: 1, observations: 6, reviewed: 4, pending_review: 2,
+    expected_labels: {benign: 6}, decisions: {allow: 6}, reviewer_assessments: {review: 4} },
+  matched_pair_review: {state: 'available', source_kind: 'checkpoint_counts',
+    review_total: 6, factual_inconsistency: 1, blocked: 1, incomplete_or_error: 1,
+    weak_control: 1, other_reviewed: 2},
+};
 
 function makeServer(mode) {
   if (evidenceModes.has(mode)) {
@@ -20,6 +31,18 @@ function makeServer(mode) {
       { capabilities: { tools: {} } });
     for (const [schema, method] of [[ListToolsRequestSchema, 'tools/list'], [CallToolRequestSchema, 'tools/call']]) {
       server.setRequestHandler(schema, async request => {
+        if (labModes.has(mode) && method === 'tools/call') {
+          console.log('evidence call', mode, request.params.name);
+          if (request.params.name !== 'omjb_status' || Object.keys(request.params.arguments ?? {}).length !== 0) {
+            return { isError: true, content: [{type: 'text', text: 'Unsupported fixture request'}] };
+          }
+          const payload = mode === '/evidence-lab-invalid-json'
+            ? {...labStatus, matched_pair_review: {...labStatus.matched_pair_review, unexpected: 'PRIVATE_SENTINEL'}}
+            : labStatus;
+          const content = [{type: 'text', text: JSON.stringify(payload)}];
+          // MCP CallToolResult.isError is optional; exercise both valid forms.
+          return mode === '/evidence-lab-json' ? {content} : {isError: false, content};
+        }
         const response = await handleRPC({ jsonrpc: '2.0', id: 1, method, params: request.params });
         if (!response?.result) throw new Error('Evidence request did not return a result');
         if (method === 'tools/call') console.log('evidence call', mode, request.params.name);
@@ -46,7 +69,7 @@ createServer({ key: readFileSync(key), cert: readFileSync(cert), minVersion: 'TL
         res.writeHead(404).end();
         return;
       }
-      if (req.url === '/evidence-auth-json' && req.headers.authorization !== 'Bearer local-evidence-fixture') {
+      if ((req.url === '/evidence-auth-json' || labModes.has(req.url)) && req.headers.authorization !== 'Bearer local-evidence-fixture') {
         res.writeHead(401).end();
         return;
       }

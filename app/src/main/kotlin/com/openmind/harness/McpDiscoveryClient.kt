@@ -17,7 +17,8 @@ class McpDiscoveryClient @JvmOverloads constructor(
     private val endpoint: URL,
     // Instrumentation can trust its own ephemeral CA; normal calls use platform trust.
     private val socketFactory: SSLSocketFactory? = null,
-    private val bearer: String? = null
+    private val bearer: String? = null,
+    private val strictLabJson: Boolean = false
 ) : AutoCloseable {
     private var session: String? = null
     private var version: String? = null
@@ -31,6 +32,7 @@ class McpDiscoveryClient @JvmOverloads constructor(
     }
 
     init {
+        require(!strictLabJson || !bearer.isNullOrEmpty()) { "Lab requires a bridge bearer credential" }
         require(bearer == null || (bearer.length <= 4096 && bearer.matches(Regex("[A-Za-z0-9._~+/-]+=*")))) {
             "Invalid bridge credential"
         }
@@ -155,10 +157,11 @@ class McpDiscoveryClient @JvmOverloads constructor(
             }
             val response = c.inputStream.use {
                 val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
-                if (streamed) readEventStream(it, id, deadline) else readJson(it, deadline)
+                if (streamed) readEventStream(it, id, deadline, strictLabJson) else readJson(it, deadline, strictLabJson)
             }
             if (response.optString("jsonrpc") != "2.0" || response.has("method") ||
-                response.opt("id") != id || response.has("error")
+                response.opt("id") != id || response.has("error") ||
+                strictLabJson && response.opt("id") !is Int
             ) throw IOException("Invalid or unsuccessful MCP response")
             return response.getJSONObject("result")
         } finally { c.disconnect() }
@@ -208,7 +211,7 @@ class McpDiscoveryClient @JvmOverloads constructor(
             if (System.nanoTime() - deadline >= 0) throw IOException("MCP response deadline exceeded")
         }
 
-        private fun readJson(input: InputStream, until: Long): JSONObject {
+        private fun readJson(input: InputStream, until: Long, strict: Boolean): JSONObject {
             val data = ByteArrayOutputStream()
             val chunk = ByteArray(4096)
             while (true) {
@@ -219,11 +222,13 @@ class McpDiscoveryClient @JvmOverloads constructor(
                 data.write(chunk, 0, n)
             }
             deadline(until)
-            return JSONObject(String(data.toByteArray(), Charsets.UTF_8))
+            val bytes = data.toByteArray()
+            return if (strict) StrictMcpJson.objectFrom(StrictMcpJson.decodeUtf8(bytes))
+                else JSONObject(String(bytes, Charsets.UTF_8))
         }
 
         // Stop at the matching complete JSON-RPC frame, not EOF.
-        private fun readEventStream(source: InputStream, id: Int, until: Long): JSONObject {
+        private fun readEventStream(source: InputStream, id: Int, until: Long, strict: Boolean): JSONObject {
             val input = BufferedInputStream(source)
             val line = ByteArrayOutputStream()
             val event = StringBuilder()
@@ -246,7 +251,8 @@ class McpDiscoveryClient @JvmOverloads constructor(
                     line.write(b)
                     continue
                 }
-                var field = String(line.toByteArray(), Charsets.UTF_8)
+                val bytes = line.toByteArray()
+                var field = if (strict) StrictMcpJson.decodeUtf8(bytes) else String(bytes, Charsets.UTF_8)
                 line.reset()
                 if (firstLine) field = field.removePrefix("\ufeff")
                 firstLine = false
@@ -255,7 +261,7 @@ class McpDiscoveryClient @JvmOverloads constructor(
                         val payload = event.substring(0, event.length - 1)
                         event.setLength(0)
                         if (payload.isEmpty()) continue
-                        val frame = JSONObject(payload)
+                        val frame = if (strict) StrictMcpJson.objectFrom(payload) else JSONObject(payload)
                         if (frame.optString("jsonrpc") != "2.0") throw IOException("Invalid MCP SSE frame")
                         if (frame.opt("id") == id && !frame.has("method")) return frame
                     }

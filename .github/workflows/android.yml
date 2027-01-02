@@ -1,6 +1,8 @@
 name: Android APK
 on:
   push:
+    branches-ignore:
+      - review/lab-native-android-20270102
     # Exact proof-only pushes use android-exact-artifact.yml. Any actual app,
     # Gradle, or existing fixture/test change still runs this ordinary gate.
     paths-ignore:
@@ -9,10 +11,25 @@ on:
       - 'tests/exact-apk/**'
       - 'tests/termux-installed/java/com/openmind/harness/InstalledTermuxTest.java'
   workflow_dispatch:
+    inputs:
+      lab_verify_only:
+        description: Review-only artifact-free Lab verification
+        type: boolean
+        required: false
+        default: false
+      expected_commit:
+        description: Exact approved 40-hex commit
+        type: string
+        required: false
+      expected_workflow_sha:
+        description: Exact approved workflow SHA256
+        type: string
+        required: false
 permissions:
   contents: read
 jobs:
   build:
+    if: github.ref != 'refs/heads/review/lab-native-android-20270102' && (github.event_name != 'workflow_dispatch' || inputs.lab_verify_only != true)
     timeout-minutes: 45
     runs-on: ubuntu-latest
     steps:
@@ -89,6 +106,7 @@ jobs:
             SHA256SUMS
 
   phone:
+    if: github.ref != 'refs/heads/review/lab-native-android-20270102' && (github.event_name != 'workflow_dispatch' || inputs.lab_verify_only != true)
     needs: build
     timeout-minutes: 45
     runs-on: ubuntu-latest
@@ -169,6 +187,7 @@ jobs:
           path: exact-evidence/
 
   tablet:
+    if: github.ref != 'refs/heads/review/lab-native-android-20270102' && (github.event_name != 'workflow_dispatch' || inputs.lab_verify_only != true)
     needs: build
     timeout-minutes: 45
     runs-on: ubuntu-latest
@@ -247,3 +266,167 @@ jobs:
           retention-days: 1
           if-no-files-found: error
           path: exact-evidence/
+
+  lab-native:
+    name: Exact Lab phone + tablet (no artifact uploads)
+    if: github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/review/lab-native-android-20270102' || inputs.lab_verify_only == true)
+    timeout-minutes: 100
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require exact approved branch, commit, and one manual attempt
+        env:
+          LAB_VERIFY_ONLY: ${{ inputs.lab_verify_only }}
+          EXPECTED_COMMIT: ${{ inputs.expected_commit }}
+          EXPECTED_WORKFLOW_SHA: ${{ inputs.expected_workflow_sha }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_EVENT_NAME" = workflow_dispatch
+          test "$GITHUB_REPOSITORY" = tjcrims0nx/OMH-Droid
+          test "$GITHUB_REF" = refs/heads/review/lab-native-android-20270102
+          test "$GITHUB_WORKFLOW_REF" = tjcrims0nx/OMH-Droid/.github/workflows/android.yml@refs/heads/review/lab-native-android-20270102
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$LAB_VERIFY_ONLY" = true
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          python3 - <<'PY_GATE'
+          import json, os
+          repository = json.load(open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8"))["repository"]
+          assert repository["full_name"] == "tjcrims0nx/OMH-Droid" and repository["private"] is False
+          PY_GATE
+          [[ "$EXPECTED_COMMIT" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$EXPECTED_WORKFLOW_SHA" =~ ^[a-f0-9]{64}$ ]]
+          test "$EXPECTED_COMMIT" = "$GITHUB_SHA"
+          test "$EXPECTED_COMMIT" = "$GITHUB_WORKFLOW_SHA"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4, observed run 52002969852
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.expected_commit }}
+      - name: Verify exact approved workflow and Lab source bytes
+        env:
+          EXPECTED_COMMIT: ${{ inputs.expected_commit }}
+          EXPECTED_WORKFLOW_SHA: ${{ inputs.expected_workflow_sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_COMMIT"
+          printf '%s  %s\n' "$EXPECTED_WORKFLOW_SHA" .github/workflows/android.yml | sha256sum -c -
+          sha256sum -c <<'LAB_SHA256'
+          048e0b3ae4614bf18de56d32f37e00c0c88c956232eaec17ddbfa394aa5d1f9b  app/src/androidTest/java/com/openmind/harness/McpHttpsIntegrationTest.java
+          fb0d0cb9f8f2973e67e171e81a86f7510be934c9fb0d6ab8d5b27aec1844aae0  app/src/androidTest/java/com/openmind/harness/NativeWorkspaceNavigationTest.java
+          4679ef7983acd4f5e7d492542fcc8a556b33b6ba2609ac0eff4ad5771efbe476  app/src/main/kotlin/com/openmind/harness/LabAggregateStatus.kt
+          231a84c21a663acf25c812ab7bca081303c76338ae319a7cf32a5465880e01c8  app/src/main/kotlin/com/openmind/harness/MainActivity.kt
+          d56b7c728f1a6842e72602aca7f0aa90f9c2aecc3d885ef81e0d0ab211f90487  app/src/main/kotlin/com/openmind/harness/McpDiscoveryClient.kt
+          4fc0f83959cab2af4a41197233f2c5abc709c38ba3ee93e9ead4808c1c57692f  app/src/main/kotlin/com/openmind/harness/McpEvidenceActivity.kt
+          7e22f093239c32c8eb66c5b742f899b604b140e68add1492c979f9da7c21424b  app/src/main/kotlin/com/openmind/harness/NativeChatScreen.kt
+          e3f9062f641c1650da252e6d180bb22a046604796130ad17adff81cedc050ead  app/src/main/kotlin/com/openmind/harness/StrictMcpJson.kt
+          fbcc4066a58a3490fed8270b3395a51ba5bfad388b765b8586a9470154068978  tests/lab/LabAggregateStatusHostCheck.kt
+          0020665c9536c2041d3bf7134bcf52ce4e1fad9c399365b0b4fdc4cceb42f79e  tests/lab/LabAggregateStatusTlsHostCheck.kt
+          80290a4157975e25fb7973f3e9d791464f878794502cbfc230f9c846ab97f240  tests/lab/README.md
+          7bd0e76d614a63d48524476dbbef18e441ec7b47ef4de34804fa025c4777dea5  tests/mcp-fixture/check-evidence-calls.sh
+          085a6ab2c578fce0de3c6709a7132fc8a43adaa7491557e56f12885b5b6a9bca  tests/mcp-fixture/server.mjs
+          3610c67bf31b18f885f9fcc57e252de53787ccfd75a526f6521556cc32f81d54  tests/lab/run-native-profile.sh
+          LAB_SHA256
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4, observed run 52002969852
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4, observed run 52002969852
+        with:
+          gradle-version: '8.11.1'
+          cache-disabled: true
+          dependency-graph: disabled
+          build-scan-publish: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4, observed run 52002969852
+        with:
+          node-version: '22'
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4, observed run 52002969852
+        with:
+          repository: tjcrims0nx/openmind-harness
+          ref: 0f6648944df1a5fb267ed5e16f4042b4bf66d1d9
+          persist-credentials: false
+          path: harness-wire
+      - name: Install Android SDK packages
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Verify native chat through the pinned HTTPS companion (offline upstreams)
+        shell: bash
+        run: |
+          curl -fsSL --retry 3 https://raw.githubusercontent.com/tjcrims0nx/omh-iOS/5cbcf8dea95ec9e94dc8bfcceec21c5c91f3132f/clean-ios/companion/https.mjs -o "$RUNNER_TEMP/wire-companion.mjs"
+          curl -fsSL --retry 3 https://repo.maven.apache.org/maven2/org/json/json/20240303/json-20240303.jar -o "$RUNNER_TEMP/wire-json.jar"
+          printf '%s  %s\n' '1acf824a0e7792fe997934e2891f04c88866a57fce345cd3dd9bb785d959b43c' "$RUNNER_TEMP/wire-companion.mjs" '3cf6cd6892e32e2b4c1c39e0f52f5248a2f5b37646fdfbb79a66b46b618414ed' "$RUNNER_TEMP/wire-json.jar" | sha256sum -c
+          HARNESS_DIR="$PWD/harness-wire" COMPANION_FILE="$RUNNER_TEMP/wire-companion.mjs" ANDROID_JSON_JAR="$RUNNER_TEMP/wire-json.jar" gradle :app:verifyNativeChatWire
+      - name: Assemble the application and full instrumentation APK once
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 tests/exact-apk/verify-instrumentation-test.py
+          gradle :app:assembleDebug :app:assembleDebugAndroidTest -PomhInstalledTermux=true
+      - run: gradle :app:lintDebug
+      - name: Verify the canonical native OpenUI parser
+        run: gradle :app:verifyNativeOpenUiHost
+      - name: Verify and package the exact debug APK pair
+        run: |
+          set -euo pipefail
+          bash tests/exact-apk/package.sh create exact-input "$GITHUB_SHA"
+          test "$(find exact-input -mindepth 1 -maxdepth 1 -type f | wc -l)" -eq 5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: tjcrims0nx/openmind-harness
+          ref: e0d30121ed18990a298a0f39a805000e1c959155
+          path: harness
+          persist-credentials: false
+      - name: Prepare existing emulator dependencies
+        run: |
+          set -euo pipefail
+          command -v tesseract || (sudo apt-get update && sudo apt-get install -y tesseract-ocr)
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'build-tools;35.0.0'
+      - name: Prefetch and verify the existing signed Termux fixture
+        run: bash tests/exact-apk/install-termux-fixture.sh --prefetch "$RUNNER_TEMP/omh-termux-prefetched.apk"
+      - name: Build the streaming dashboard fixture
+        working-directory: harness/frontend-next
+        run: npm install --no-audit --no-fund && npm run build
+      - name: Verify installed exact APK pair on phone
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          emulator-options: -no-window -gpu software -feature -Vulkan -no-snapshot -noaudio -no-boot-anim
+          disable-linux-hw-accel: false
+          api-level: 34
+          target: default
+          arch: x86_64
+          profile: pixel_6
+          force-avd-creation: true
+          emulator-boot-timeout: 1200
+          script: bash tests/lab/run-native-profile.sh phone
+      - name: Verify installed exact APK pair on tablet
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          emulator-options: -no-window -gpu software -feature -Vulkan -no-snapshot -noaudio -no-boot-anim
+          disable-linux-hw-accel: false
+          api-level: 34
+          target: default
+          arch: x86_64
+          profile: pixel_tablet
+          force-avd-creation: true
+          emulator-boot-timeout: 1200
+          script: bash tests/lab/run-native-profile.sh tablet
+      - name: Require both full native receipts and the same APK bytes
+        run: |
+          set -euo pipefail
+          bash tests/exact-apk/package.sh check exact-input "$GITHUB_SHA"
+          for profile in phone tablet; do
+            dir="exact-evidence-$profile"
+            test -s "$dir/status.txt"
+            test "$(cat "$dir/profile.txt")" = "$profile"
+            for name in git-head.txt signer-sha256.txt SHA256SUMS; do
+              cmp "exact-input/$name" "$dir/$name"
+            done
+            for phase in before-ordinary after-ordinary after-termux; do
+              cmp exact-input/SHA256SUMS "$dir/$phase.SHA256SUMS"
+            done
+            python3 tests/exact-apk/verify-instrumentation.py ordinary "$dir/ordinary/instrumentation.txt" "$dir/ordinary/TEST-ordinary.xml"
+            python3 tests/assert-native-android-results.py "$dir/ordinary"
+            python3 tests/exact-apk/verify-instrumentation.py termux "$dir/termux/instrumentation.txt" "$dir/termux/TEST-termux.xml"
+            bash tests/mcp-fixture/check-evidence-calls.sh "$dir/mcp-server.log"
+          done
+          printf '%s\n' "Exact candidate $GITHUB_SHA: phone 39+1, tablet 39+1; same APK bytes, zero failures/skips." >> "$GITHUB_STEP_SUMMARY"
+          cat exact-input/SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
