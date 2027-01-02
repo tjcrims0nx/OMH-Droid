@@ -103,7 +103,7 @@ internal class ProviderModelPicker(
                         model.setText(snapshot[i]); model.setSelection(model.length())
                         notice.text = "Selected " + snapshot[i] + ". Tap Save to apply."
                     }
-                }.setNegativeButton("Cancel", null).show()
+                }.setNegativeButton("Cancel", null).show().withCanonicalStage()
         }
         discover.setOnClickListener { schedule(0) }
     }

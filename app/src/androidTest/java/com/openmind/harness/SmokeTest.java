@@ -463,6 +463,39 @@ public class SmokeTest {
         }, "native viewport and draft survive rotation");
     }
 
+    private static void assertNativeComposerVectors(View attachment, View send) {
+        org.junit.Assert.assertTrue("actual native attach control", attachment instanceof android.widget.ImageButton);
+        org.junit.Assert.assertTrue("actual native send control", send instanceof android.widget.ImageButton);
+        for (View view : new View[]{attachment,send}) {
+            android.widget.ImageButton button = (android.widget.ImageButton)view;
+            int side = Math.round(48 * button.getResources().getDisplayMetrics().density);
+            org.junit.Assert.assertTrue("composer vector retains 48dp hit area", button.getWidth() >= side && button.getHeight() >= side);
+            Bitmap icon = Bitmap.createBitmap(button.getWidth(),button.getHeight(),Bitmap.Config.ARGB_8888);
+            try {
+                button.draw(new android.graphics.Canvas(icon));
+                int cx=icon.getWidth()/2, cy=icon.getHeight()/2;
+                float scale=button.getDrawable().getIntrinsicWidth()/40f;
+                org.junit.Assert.assertEquals("transparent vector corner",0,android.graphics.Color.alpha(icon.getPixel(1,1)));
+                if(view==attachment) {
+                    int inside=icon.getPixel(cx+(int)(10*scale),cy+(int)(10*scale));
+                    int ring=icon.getPixel(cx+(int)(17*scale),cy);
+                    int plus=icon.getPixel(cx,cy);
+                    org.junit.Assert.assertEquals("hollow attach vector has no fill",0,android.graphics.Color.alpha(inside));
+                    int opacity=button.isEnabled()?255:115;
+                    org.junit.Assert.assertTrue("visible outline",Math.abs(android.graphics.Color.alpha(ring)-opacity)<=18);
+                    org.junit.Assert.assertTrue("visible centered plus",Math.abs(android.graphics.Color.alpha(plus)-opacity)<=18);
+                } else {
+                    org.junit.Assert.assertTrue("solid send fill",isComposerSendFill(icon.getPixel(cx-(int)(12*scale),cy)));
+                    int arrow=icon.getPixel(cx,cy-(int)(6*scale));
+                    org.junit.Assert.assertTrue("white upward arrow",android.graphics.Color.red(arrow)>=240
+                            && android.graphics.Color.green(arrow)>=240 && android.graphics.Color.blue(arrow)>=240);
+                    org.junit.Assert.assertTrue("lower-right quadrant is fill, not a Stop square",
+                            isComposerSendFill(icon.getPixel(cx+(int)(4*scale),cy+(int)(4*scale))));
+                }
+            } finally { icon.recycle(); }
+        }
+    }
+
     private Bitmap settledRotationFrame(ActivityScenario<MainActivity> scenario, boolean landscape)
             throws Exception {
         long deadline = SystemClock.uptimeMillis() + 20000;
@@ -474,6 +507,9 @@ public class SmokeTest {
                 int side = Math.round(48 * a.getResources().getDisplayMetrics().density);
                 org.junit.Assert.assertTrue("send hit target is at least 48dp", v.getWidth() >= side && v.getHeight() >= side);
                 org.junit.Assert.assertEquals("send target remains circular", v.getWidth(), v.getHeight());
+                View attachment=tag(a,NativeChatScreen.TAG_ATTACHMENT);
+                if(attachment==null||attachment.getWidth()==0||attachment.getHeight()==0)return null;
+                assertNativeComposerVectors(attachment,v);
                 return new Rect(xy[0], xy[1], xy[0] + v.getWidth(), xy[1] + v.getHeight());
             });
             Bitmap frame = InstrumentationRegistry.getInstrumentation().getUiAutomation().takeScreenshot();
@@ -481,7 +517,7 @@ public class SmokeTest {
                 if (button != null && button.left >= 0 && button.top >= 0
                         && button.right <= frame.getWidth() && button.bottom <= frame.getHeight()
                         && landscape == (frame.getWidth() > frame.getHeight())) {
-                    // New solid purple circle (#bd91e8): sample inside the circular fill
+                    // New solid Harness-purple circle (#8b3ac4): sample inside the circular fill
                     // and outside its top-left arc in the real, rotated emulator framebuffer.
                     int fillX = button.left + button.width() / 4, fillY = button.centerY();
                     if (isComposerSendFill(frame.getPixel(fillX, fillY))
@@ -495,9 +531,9 @@ public class SmokeTest {
     }
 
     private static boolean isComposerSendFill(int pixel) {
-        return Math.abs(android.graphics.Color.red(pixel) - 189) < 12
-                && Math.abs(android.graphics.Color.green(pixel) - 145) < 12
-                && Math.abs(android.graphics.Color.blue(pixel) - 232) < 12;
+        return Math.abs(android.graphics.Color.red(pixel) - 139) < 12
+                && Math.abs(android.graphics.Color.green(pixel) - 58) < 12
+                && Math.abs(android.graphics.Color.blue(pixel) - 196) < 12;
     }
 
     private static boolean sendControlLabel(MainActivity activity, String expected) {
@@ -970,6 +1006,11 @@ public class SmokeTest {
                 ctor.setAccessible(true);
                 android.graphics.drawable.Drawable idle = (android.graphics.drawable.Drawable) ctor.newInstance();
                 idle.setBounds(live.getBounds());
+                // Both controls use the actual CSS stage column beside the tablet sidebar.
+                // Copy geometry only, never either light's touch state.
+                java.lang.reflect.Field stageInset = stage.getDeclaredField("stageInset");
+                stageInset.setAccessible(true);
+                stageInset.setInt(idle, stageInset.getInt(live));
                 // Set only the independent control's ambient clocks. Never edit the attached
                 // background or either pull state. An unwired control cannot schedule UI draws.
                 for (String fieldName : new String[]{"start", "elapsed"}) {

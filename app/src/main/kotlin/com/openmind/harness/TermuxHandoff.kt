@@ -21,7 +21,7 @@ internal object TermuxHandoff {
         AlertDialog.Builder(host).setTitle("Open Termux?")
             .setMessage("Switch to your installed Termux app. You type directly in its terminal. No commands, files, chat text or credentials will be sent.")
             .setNegativeButton("Cancel", null)
-            .setPositiveButton("Open") { _, _ -> open(host) }.show()
+            .setPositiveButton("Open") { _, _ -> open(host) }.show().withCanonicalStage()
     }
 
     private fun open(host: Activity) {
@@ -49,7 +49,7 @@ internal object TermuxHandoff {
             "Android could not verify or open Termux."
         }
         AlertDialog.Builder(host).setTitle("Termux unavailable").setMessage(detail)
-            .setPositiveButton("OK", null).show()
+            .setPositiveButton("OK", null).show().withCanonicalStage()
     }
 
     @JvmStatic fun foregroundIntent(component: ComponentName?): Intent? {

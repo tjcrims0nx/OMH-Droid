@@ -13,6 +13,7 @@ import android.graphics.Canvas
 import android.graphics.ColorFilter
 import android.graphics.LinearGradient
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.Point
 import android.graphics.Rect
@@ -23,7 +24,7 @@ import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
-import android.graphics.drawable.StateListDrawable
+import android.graphics.drawable.InsetDrawable
 import android.graphics.text.LineBreaker
 import android.os.Build
 import android.os.Handler
@@ -36,7 +37,6 @@ import android.text.InputFilter
 import android.text.InputType
 import android.text.TextUtils
 import android.text.TextWatcher
-import android.view.animation.PathInterpolator
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -307,6 +307,8 @@ class NativeChatScreen(private val activity: Activity, private val actions: Acti
         val main = column()
         stage.addView(main, FrameLayout.LayoutParams(-1, -1, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
         val header = row().apply {
+            // Same translucent header surface as the canonical Render stage.
+            setBackgroundColor(0xf2120e1a.toInt())
             gravity = Gravity.CENTER_VERTICAL
             setPaddingRelative(dp(8), 0, dp(8), 0)
         }
@@ -767,6 +769,8 @@ class NativeChatScreen(private val activity: Activity, private val actions: Acti
     private fun adaptWidth() {
         val wide = isWide()
         sidebar.visibility = if (wide && sidebarOpen) View.VISIBLE else View.GONE
+        // The browser stage is its own flex column beside (not behind) the sidebar.
+        (root.background as? PurpleStage)?.viewportLeft(if (wide && sidebarOpen) dp(240) else 0)
         menu.contentDescription = when {
             !wide -> "Navigation menu"
             sidebarOpen -> "Hide sidebar"
@@ -893,7 +897,7 @@ class NativeChatScreen(private val activity: Activity, private val actions: Acti
         }
         AlertDialog.Builder(activity).setTitle("Chat navigation")
             .setItems(routes.map { it.first }.toTypedArray()) { _, which -> routes[which].second() }
-            .setNegativeButton("Close", null).show()
+            .setNegativeButton("Close", null).show().withCanonicalStage()
     }
 
     private fun showProviders() {
@@ -902,7 +906,7 @@ class NativeChatScreen(private val activity: Activity, private val actions: Acti
             .setSingleChoiceItems(providerNames.toTypedArray(), selected) { dialog, item ->
                 dialog.dismiss()
                 fire("provider", item)
-            }.setNegativeButton("Cancel", null).show()
+            }.setNegativeButton("Cancel", null).show().withCanonicalStage()
     }
 
     private fun fire(type: String) = actions.command(type, JSONObject())
@@ -984,13 +988,10 @@ class NativeChatScreen(private val activity: Activity, private val actions: Acti
 
     private enum class ComposerIcon { Attach, Send, Stop }
 
-    /** These are native 48dp circular buttons; the 20dp glyph is independent of hit size. */
+    /** 48dp native hit target; separate 40dp original vector, no label/tile/fill on Attach. */
     private fun composerAction(icon: ComposerIcon, name: String, action: () -> Unit) = ImageButton(activity).apply {
-        val attach = icon == ComposerIcon.Attach
-        background = StateListDrawable().apply {
-            addState(intArrayOf(android.R.attr.state_enabled), composerCircle(attach, true))
-            addState(intArrayOf(), composerCircle(attach, false))
-        }
+        val mask = InsetDrawable(GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(-1) }, dp(6))
+        background = RippleDrawable(ColorStateList.valueOf(0x26e9ccff), null, mask)
         backgroundTintList = null
         imageTintList = null
         stateListAnimator = null
@@ -1003,67 +1004,68 @@ class NativeChatScreen(private val activity: Activity, private val actions: Acti
         setOnClickListener { action() }
     }
 
-    private fun composerCircle(attach: Boolean, enabled: Boolean): Drawable {
-        val circle = if (attach) GradientDrawable(
-            GradientDrawable.Orientation.TOP_BOTTOM,
-            if (enabled) intArrayOf(0xff292230.toInt(), 0xff20182a.toInt())
-            else intArrayOf(0xff241e2b.toInt(), 0xff1b1623.toInt())
-        ).apply {
-            setStroke(dp(1).coerceAtLeast(1), if (enabled) 0xff6f5d82.toInt() else 0xff493958.toInt())
-        } else GradientDrawable().apply {
-            setColor(if (enabled) 0xffbd91e8.toInt() else 0xff624878.toInt())
-            if (!enabled) setStroke(dp(1).coerceAtLeast(1), 0xff765b89.toInt())
-        }
-        circle.shape = GradientDrawable.OVAL
-        if (!enabled) return circle
-        val mask = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(-1) }
-        return RippleDrawable(ColorStateList.valueOf(0x33f3e9ff), circle, mask)
-    }
-
-    /** Small vector symbols, rendered locally without icon fonts or drawable assets. */
+    /** Shared 40-unit icon geometry; hollow plus, solid purple send/stop, white glyphs. */
     private fun composerGlyph(icon: ComposerIcon) = object : Drawable() {
         private val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = if (icon == ComposerIcon.Attach) 0xfff3e9ff.toInt() else 0xff211329.toInt()
-            strokeWidth = 2.2f
+            strokeWidth = 2.6f
             strokeCap = Paint.Cap.ROUND
             strokeJoin = Paint.Join.ROUND
         }
-        override fun getIntrinsicWidth() = dp(20)
-        override fun getIntrinsicHeight() = dp(20)
+        private var enabled = true
+        private var highlighted = false
+        private var drawableAlpha = 255
+        override fun getIntrinsicWidth() = dp(40)
+        override fun getIntrinsicHeight() = dp(40)
         override fun isStateful() = true
         override fun onStateChange(state: IntArray): Boolean {
-            val enabled = state.contains(android.R.attr.state_enabled)
-            val color = when {
-                icon == ComposerIcon.Attach && enabled -> 0xfff3e9ff.toInt()
-                icon == ComposerIcon.Attach -> 0xffbcb2c8.toInt()
-                enabled -> 0xff211329.toInt()
-                else -> 0xffe6d7f4.toInt()
-            }
-            if (ink.color == color) return false
-            ink.color = color
+            val canUse = state.contains(android.R.attr.state_enabled)
+            val emphasized = canUse && (state.contains(android.R.attr.state_focused) ||
+                state.contains(android.R.attr.state_hovered) || state.contains(android.R.attr.state_pressed))
+            if (enabled == canUse && highlighted == emphasized) return false
+            enabled = canUse
+            highlighted = emphasized
             invalidateSelf()
             return true
+        }
+        private fun color(value: Int, style: Paint.Style) {
+            ink.color = value
+            ink.style = style
         }
         override fun draw(canvas: Canvas) {
             if (bounds.isEmpty) return
             val save = canvas.save()
             canvas.translate(bounds.left.toFloat(), bounds.top.toFloat())
-            canvas.scale(bounds.width() / 20f, bounds.height() / 20f)
+            canvas.scale(bounds.width() / 40f, bounds.height() / 40f)
+            // Compose the opaque vector first, then apply disabled opacity to
+            // the whole icon, including intersecting strokes.
+            val group = canvas.saveLayerAlpha(0f,0f,40f,40f,Math.round(drawableAlpha * if (enabled) 1f else .45f))
             when (icon) {
                 ComposerIcon.Attach -> {
-                    canvas.drawLine(10f, 3.5f, 10f, 16.5f, ink)
-                    canvas.drawLine(3.5f, 10f, 16.5f, 10f, ink)
+                    color(if (highlighted) 0xffe9ccff.toInt() else 0xffd5a4ff.toInt(), Paint.Style.STROKE)
+                    canvas.drawCircle(20f, 20f, 17f, ink)
+                    canvas.drawLine(20f, 13.2f, 20f, 26.8f, ink)
+                    canvas.drawLine(13.2f, 20f, 26.8f, 20f, ink)
                 }
-                ComposerIcon.Send -> {
-                    canvas.drawLine(10f, 16.5f, 10f, 3.5f, ink)
-                    canvas.drawLine(10f, 3.5f, 4f, 9.5f, ink)
-                    canvas.drawLine(10f, 3.5f, 16f, 9.5f, ink)
+                ComposerIcon.Send, ComposerIcon.Stop -> {
+                    ink.color = if (highlighted) 0xff9742d5.toInt() else 0xff8b3ac4.toInt()
+                    ink.style = Paint.Style.FILL
+                    canvas.drawCircle(20f,20f,18.3f,ink)
+                    ink.color = 0xffffffff.toInt()
+                    if (icon == ComposerIcon.Stop) {
+                        canvas.drawRoundRect(14f,14f,26f,26f,2f,2f,ink)
+                    } else {
+                        ink.style = Paint.Style.STROKE
+                        val arrow = Path().apply { moveTo(14f,19f); lineTo(20f,13f); lineTo(26f,19f) }
+                        canvas.drawLine(20f,27f,20f,13f,ink)
+                        canvas.drawPath(arrow,ink)
+                    }
                 }
-                ComposerIcon.Stop -> canvas.drawRoundRect(4.5f, 4.5f, 15.5f, 15.5f, 1.5f, 1.5f, ink)
             }
+            canvas.restoreToCount(group)
             canvas.restoreToCount(save)
         }
-        override fun setAlpha(alpha: Int) { ink.alpha = alpha; invalidateSelf() }
+        override fun setAlpha(alpha: Int) { drawableAlpha = alpha.coerceIn(0,255); invalidateSelf() }
+        override fun getAlpha() = drawableAlpha
         override fun setColorFilter(colorFilter: ColorFilter?) { ink.colorFilter = colorFilter; invalidateSelf() }
         @Deprecated("Legacy Drawable format API") override fun getOpacity() = PixelFormat.TRANSLUCENT
     }
@@ -1173,205 +1175,5 @@ class NativeChatScreen(private val activity: Activity, private val actions: Acti
         }
     }
 
-    private class PurpleStage(private val onScaleSuppressed: () -> Unit = {}) : Drawable() {
-        // The original OMH Android OpenUI stage (mobile-openui/desktop/visuals.css):
-        // 11s/15s alternate, starting 4s/9s into their legs. No extra lights or overlay.
-        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        private val ease = PathInterpolator(.42f, 0f, .58f, 1f)
-        private val trailing = RadialGradient(
-            .92f, .21f, .72f, intArrayOf(0x8844245b.toInt(), 0x6644245b, 0x00aa61df, 0x339753d7, 0x0044245b),
-            floatArrayOf(0f, .59f, .71f, .73f, 1f), Shader.TileMode.CLAMP,
-        )
-        private val leading = RadialGradient(
-            .08f, .78f, .78f, intArrayOf(0xa4302047.toInt(), 0x70302047, 0x007e42c4, 0x307e42c4, 0x00302047),
-            floatArrayOf(0f, .57f, .71f, .74f, 1f), Shader.TileMode.CLAMP,
-        )
-        private var base: LinearGradient? = null
-        private val trailingPull = LightPull()
-        private val leadingPull = LightPull()
-        private var start = -1L
-        private var elapsed = 0L
-        private val frame = Runnable {
-            if (ValueAnimator.areAnimatorsEnabled()) invalidateSelf() else onScaleSuppressed()
-        }
 
-        val acceptsPull: Boolean get() = start >= 0L
-
-        fun pullToward(x: Float, y: Float, tracking: Boolean = false) {
-            if (!acceptsPull) return
-            val now = SystemClock.uptimeMillis()
-            val ax = x - .92f
-            val ay = y - .21f
-            val bx = x - .08f
-            val by = y - .78f
-            // Blend across the diagonal instead of switching the stronger bend abruptly.
-            val trailingWeight = (.5f + .62f * (bx * bx + by * by - ax * ax - ay * ay)).coerceIn(0f, 1f)
-            trailingPull.toward(ax, ay, x, y, trailingWeight, tracking, now)
-            leadingPull.toward(bx, by, x, y, 1f - trailingWeight, tracking, now)
-            invalidateSelf()
-        }
-
-        fun releasePull() {
-            if (!acceptsPull) return
-            val now = SystemClock.uptimeMillis()
-            trailingPull.release(now)
-            leadingPull.release(now)
-            invalidateSelf()
-        }
-
-        // Reuse the existing two lights. Nearer light responds more; no flash, tint or layer.
-        private class LightPull {
-            private var since = -1L
-            private var cancelling = false
-            private var tracking = false
-            private var fromX = 0f
-            private var fromY = 0f
-            private var targetX = 0f
-            private var targetY = 0f
-            var contactX = 0f
-                private set
-            var contactY = 0f
-                private set
-            var bendWeight = 0f
-                private set
-            var x = 0f
-                private set
-            var y = 0f
-                private set
-
-            fun toward(dx: Float, dy: Float, atX: Float, atY: Float, bend: Float, follow: Boolean, now: Long) {
-                sample(now)
-                contactX = atX
-                contactY = atY
-                bendWeight = bend
-                since = now
-                cancelling = false
-                tracking = follow
-                fromX = x
-                fromY = y
-                val reach = .12f * (1f - (dx * dx + dy * dy) * .8f).coerceIn(0f, 1f)
-                targetX = (dx * reach).coerceIn(-.038f, .038f)
-                targetY = (dy * reach).coerceIn(-.038f, .038f)
-            }
-
-            fun release(now: Long) {
-                sample(now)
-                if (since < 0L) return
-                since = now
-                cancelling = true
-                fromX = x
-                fromY = y
-            }
-
-            fun sample(now: Long) {
-                if (since < 0L) return
-                val age = now - since
-                if (cancelling) {
-                    if (age >= 200L) clear() else {
-                        val rest = 1f - smooth(age / 200f)
-                        x = fromX * rest
-                        y = fromY * rest
-                    }
-                } else if (tracking || age < 180L) {
-                    // A faster ease for successive samples keeps the bend under a moving finger.
-                    val phase = smooth(if (tracking) (age / 80f).coerceAtMost(1f) else age / 180f)
-                    x = fromX + (targetX - fromX) * phase
-                    y = fromY + (targetY - fromY) * phase
-                } else if (age < 1160L) {
-                    val release = 1f - smooth((age - 180L) / 980f)
-                    x = targetX * release
-                    y = targetY * release
-                } else clear()
-            }
-
-            private fun smooth(t: Float) = t * t * (3f - 2f * t)
-
-            fun clear() {
-                since = -1L
-                x = 0f
-                y = 0f
-            }
-        }
-
-        fun motion(enabled: Boolean) {
-            if (enabled == acceptsPull) return
-            val now = SystemClock.uptimeMillis()
-            if (enabled) start = now else {
-                elapsed += now - start
-                start = -1L
-                trailingPull.clear()
-                leadingPull.clear()
-                unscheduleSelf(frame)
-            }
-            invalidateSelf()
-        }
-
-        override fun onBoundsChange(bounds: Rect) {
-            super.onBoundsChange(bounds)
-            base = if (bounds.isEmpty) null else LinearGradient(
-                bounds.left.toFloat(), bounds.top.toFloat(), bounds.right.toFloat(), bounds.bottom.toFloat(),
-                BASE, PANEL, Shader.TileMode.CLAMP,
-            )
-        }
-
-        private fun progress(time: Long, leg: Long, lead: Long): Float {
-            val cycle = (time + lead) % (2 * leg)
-            val linear = if (cycle <= leg) cycle else 2 * leg - cycle
-            return ease.getInterpolation(linear.toFloat() / leg)
-        }
-
-        private fun light(c: Canvas, shader: Shader, w: Float, h: Float, x: Float, y: Float, angle: Float, pull: LightPull? = null) {
-            val saved = c.save()
-            c.translate(w * x, h * y)
-            c.rotate(angle, w * .5f, h * .5f)
-            c.scale(w, h)
-            if (pull != null && pull.bendWeight > 0f) {
-                val stretch = minOf(.055f, (kotlin.math.abs(pull.x) + kotlin.math.abs(pull.y)) * .82f) * pull.bendWeight
-                if (stretch > 0f) {
-                    // Weight each bend to the nearer existing band around the finger.
-                    // Both bands blend through, with no new color or texture.
-                    c.translate(pull.contactX, pull.contactY)
-                    c.skew(.60f * pull.y * pull.bendWeight, -.60f * pull.x * pull.bendWeight)
-                    c.scale(1f + stretch, 1f - .55f * stretch)
-                    c.translate(-pull.contactX, -pull.contactY)
-                }
-            }
-            paint.shader = shader
-            c.drawPaint(paint)
-            c.restoreToCount(saved)
-        }
-
-        override fun draw(canvas: Canvas) {
-            val w = bounds.width().toFloat()
-            val h = bounds.height().toFloat()
-            paint.shader = base ?: return
-            canvas.drawRect(bounds, paint)
-            val saved = canvas.save()
-            canvas.clipRect(bounds)
-            canvas.translate(bounds.left.toFloat(), bounds.top.toFloat())
-            val now = SystemClock.uptimeMillis()
-            if (start >= 0L) {
-                val time = elapsed + now - start
-                val a = progress(time, 15000L, 9000L)
-                val b = progress(time, 11000L, 4000L)
-                trailingPull.sample(now)
-                leadingPull.sample(now)
-                light(canvas, trailing, w, h, .04f - .08f * a + trailingPull.x, .03f - .07f * a + trailingPull.y, 2f - 6f * a, trailingPull)
-                light(canvas, leading, w, h, -.04f + .09f * b + leadingPull.x, -.04f + .08f * b + leadingPull.y, -4f + 7f * b, leadingPull)
-                // No animator, thread or redraw left running once hidden, unfocused or in Reduce Motion.
-                // Drawable.scheduleSelf is not a deduplicating queue; keep a single pending tick.
-                unscheduleSelf(frame)
-                scheduleSelf(frame, now + 50L)
-            } else {
-                light(canvas, trailing, w, h, 0f, 0f, 0f)
-                light(canvas, leading, w, h, 0f, 0f, 0f)
-            }
-            canvas.restoreToCount(saved)
-            paint.shader = null
-        }
-
-        override fun setAlpha(alpha: Int) { paint.alpha = alpha }
-        override fun setColorFilter(colorFilter: ColorFilter?) { paint.colorFilter = colorFilter }
-        @Deprecated("Legacy Drawable format API") override fun getOpacity() = PixelFormat.OPAQUE
-    }
 }

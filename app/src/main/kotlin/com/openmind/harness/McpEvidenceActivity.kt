@@ -66,7 +66,7 @@ class McpEvidenceActivity : Activity() {
         super.onCreate(state)
         labOnly = intent.getBooleanExtra(EXTRA_LAB_ONLY, false)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        val scroll = ScrollView(this)
+        val scroll = ScrollView(this).apply { installCanonicalStage() }
         val form = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             val pad = Math.round(16 * resources.displayMetrics.density)
@@ -241,6 +241,7 @@ class McpEvidenceActivity : Activity() {
         }
         checkNotNull(prompt.window).addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         prompt.show()
+        prompt.withCanonicalStage()
     }
 
     private fun approve(current: McpDiscoveryClient, url: URL, name: String, values: JSONObject) {
@@ -257,6 +258,7 @@ class McpEvidenceActivity : Activity() {
         checkNotNull(prompt.window).addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         prompt.show()
         prompt.getButton(AlertDialog.BUTTON_POSITIVE).filterTouchesWhenObscured = true
+        prompt.withCanonicalStage()
     }
 
     private fun runTool(current: McpDiscoveryClient, url: String, name: String, values: JSONObject, arguments: String) {

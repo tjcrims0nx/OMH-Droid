@@ -42,7 +42,7 @@ class LiveDashboardActivity : Activity() {
             finish()
             return
         }
-        val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; installCanonicalStage() }
         layout.addView(Button(this).apply {
             text = "Back to native chat"
             setOnClickListener { finish() }

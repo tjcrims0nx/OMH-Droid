@@ -167,7 +167,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             setPadding(dp(24), dp(24), dp(24), dp(24))
-            setBackgroundColor(bg)
+            installCanonicalStage()
             addView(this@MainActivity.text("OpenUI unavailable. Your saved chats are unchanged.", 18))
             addView(Button(this@MainActivity).apply {
                 text = "Retry OpenUI"
@@ -190,7 +190,7 @@ class MainActivity : Activity() {
                     5 -> TermuxHandoff.offer(this)
                     6 -> savedProfiles()
                 }
-            }.show()
+            }.show().withCanonicalStage()
     }
 
     private fun savedProfiles() {
@@ -208,7 +208,7 @@ class MainActivity : Activity() {
             modal.dismiss()
             selectProvider(configured[position])
         }
-        dialog.show()
+        dialog.show().withCanonicalStage()
     }
 
     private fun searchChats() {
@@ -220,7 +220,7 @@ class MainActivity : Activity() {
         val list = android.widget.ListView(this)
         panel.addView(list, LinearLayout.LayoutParams(-1, dp(268)))
         val dialog = AlertDialog.Builder(this).setTitle("Chat history").setView(panel)
-            .setNegativeButton("Close", null).show()
+            .setNegativeButton("Close", null).show().withCanonicalStage()
         fun update() {
             val pinned = prefs.getStringSet("pinnedChats", emptySet()).orEmpty().toMutableSet()
             val matches = WorkspaceChoices.chats(chats, pinned, search.text.toString())
@@ -438,6 +438,7 @@ class MainActivity : Activity() {
             }
         }
         dialog.show()
+        dialog.withCanonicalStage()
     }
 
     private fun checkRuntime() {
@@ -474,6 +475,7 @@ class MainActivity : Activity() {
             }
         }
         dialog.show()
+        dialog.withCanonicalStage()
     }
 
     private fun key(): SecretKey {
@@ -535,6 +537,7 @@ class MainActivity : Activity() {
             if (composerCatalog === modal) composerCatalog = null
         }
         modal.show()
+        modal.withCanonicalStage()
         Thread({
             val result = try { call.run(destination, key) } catch (_: Exception) { null }
             runOnUiThread {
@@ -676,6 +679,7 @@ class MainActivity : Activity() {
                 else model.error = "Enter your API model ID and a key for this provider."
             }
         }
+        dialog.withCanonicalStage()
         return dialog
     }
 
@@ -770,6 +774,7 @@ class MainActivity : Activity() {
             }
         }
         dialog.show()
+        dialog.withCanonicalStage()
     }
 
     private fun clearAttachments() {
@@ -874,7 +879,7 @@ class MainActivity : Activity() {
                 .setNegativeButton("Cancel", null).setPositiveButton("Send") { _, _ ->
                     if (!closed && !busy && !readingAttachment && canShareWorkspace() && attachments.isEmpty() && target == workspaceRoute() &&
                         screen?.matchesWorkspaceSourceDraft(message) == true) startRequest(prompt, workspaceSource = true)
-                }.show()
+                }.show().withCanonicalStage()
             return
         }
         if (attachments.isEmpty()) startRequest(prompt) else {
@@ -883,7 +888,7 @@ class MainActivity : Activity() {
                 .append(" and its ").append(runtimeProvider().optString("label")).append(" model?\n")
             for (file in attachments) note.append('\n').append(file.name)
             AlertDialog.Builder(this).setTitle("Send attached files?").setMessage(note)
-                .setNegativeButton("Cancel", null).setPositiveButton("Send") { _, _ -> startRequest(prompt) }.show()
+                .setNegativeButton("Cancel", null).setPositiveButton("Send") { _, _ -> startRequest(prompt) }.show().withCanonicalStage()
         }
     }
 

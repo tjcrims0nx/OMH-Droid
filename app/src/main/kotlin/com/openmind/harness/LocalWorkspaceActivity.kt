@@ -87,7 +87,7 @@ class LocalWorkspaceActivity:Activity(){
                 updateEditingSpace(available)
                 super.onMeasure(widthMeasureSpec,heightMeasureSpec)
             }
-        }.apply{orientation=LinearLayout.VERTICAL;setBackgroundColor(0xff100d17.toInt());setPadding(dp(8),dp(8),dp(8),dp(8))}
+        }.apply{orientation=LinearLayout.VERTICAL;installCanonicalStage();setPadding(dp(8),dp(8),dp(8),dp(8))}
         header=column();workspaceTitle=label("Local coding workspace");header.addView(workspaceTitle);title=label("Projects");header.addView(title)
         header.addView(row(action("Projects"){projects()},action("+ Project"){newProject()},action("+ File"){newFile("")},action("Import local text"){pickFile()},action("History"){history()},action("Close"){leave{finish()}}))
         root.addView(header)
@@ -204,16 +204,16 @@ class LocalWorkspaceActivity:Activity(){
     private fun leave(f:()->Unit){
         if(importing||checking!=null){notice("Finish import or cancel check first.");return}
         if(!dirty())safe(f)else AlertDialog.Builder(this).setTitle("Discard unsaved draft?").setMessage("Only reviewed and applied edits are stored.")
-            .setNegativeButton("Keep editing",null).setPositiveButton("Discard"){_,_->safe(f)}.show()
+            .setNegativeButton("Keep editing",null).setPositiveButton("Discard"){_,_->safe(f)}.show().withCanonicalStage()
     }
     override fun onBackPressed(){leave{finish()}}
     private fun input(title:String,hint:String,initial:String="",verb:String,apply:(String)->Unit){
         val value=EditText(this).apply{this.hint=hint;setText(initial);isSingleLine=true;isSaveEnabled=false;importantForAutofill=View.IMPORTANT_FOR_AUTOFILL_NO}
-        AlertDialog.Builder(this).setTitle(title).setView(value).setNegativeButton("Cancel",null).setPositiveButton(verb){_,_->safe{apply(value.text.toString().trim())}}.show()
+        AlertDialog.Builder(this).setTitle(title).setView(value).setNegativeButton("Cancel",null).setPositiveButton(verb){_,_->safe{apply(value.text.toString().trim())}}.show().withCanonicalStage()
     }
     private fun projects()=leave{
         val all=store.projects();if(all.isEmpty()){newProject();return@leave}
-        AlertDialog.Builder(this).setTitle("Choose local project").setItems(all.map{it.name}.toTypedArray()){_,i->safe{project=all[i];opened=null;undo=null;refresh()}}.setNegativeButton("Cancel",null).show()
+        AlertDialog.Builder(this).setTitle("Choose local project").setItems(all.map{it.name}.toTypedArray()){_,i->safe{project=all[i];opened=null;undo=null;refresh()}}.setNegativeButton("Cancel",null).show().withCanonicalStage()
     }
     private fun newProject()=leave{input("New local project","Project name",verb="Create"){name->project=store.newProject(name);opened=null;undo=null;refresh()}}
     private fun newFile(content:String,name:String="")=leave{
@@ -234,7 +234,7 @@ class LocalWorkspaceActivity:Activity(){
                 val saved=store.apply(p.id,prior,proposal)
                 undo=if(reverting)null else Undo(p.id,prior,saved.revision.hash);setOpened(saved.revision)
                 notice(if(saved.historySaved)"Revision applied locally."else"Applied; history update failed.")
-            }}.show()
+            }}.show().withCanonicalStage()
     }
     private fun undo(){
         val previous=undo?:run{notice("No session revision to undo.");return}
@@ -249,11 +249,11 @@ class LocalWorkspaceActivity:Activity(){
         if(item.uri!=null||item.intent!=null||value==null){notice("Only plain text can be staged.");return}
         LocalProjectStore.encode(value)
         AlertDialog.Builder(this).setTitle("Replace the draft?").setMessage("Review & apply to save. No file is changed yet.").setNegativeButton("Cancel",null)
-            .setPositiveButton("Stage draft"){_,_->editor.setText(value)}.show()
+            .setPositiveButton("Stage draft"){_,_->editor.setText(value)}.show().withCanonicalStage()
     }
     private fun history(){
         val p=project?:return
-        AlertDialog.Builder(this).setTitle("Local revision and task history").setView(preview(store.history(p.id).asReversed().joinToString("\n").ifBlank{"No revisions or checks."})).setPositiveButton("Close",null).show()
+        AlertDialog.Builder(this).setTitle("Local revision and task history").setView(preview(store.history(p.id).asReversed().joinToString("\n").ifBlank{"No revisions or checks."})).setPositiveButton("Close",null).show().withCanonicalStage()
     }
     private fun check(){
         if(checking!=null||importing)return
@@ -283,7 +283,7 @@ class LocalWorkspaceActivity:Activity(){
         if(dirty()||checking!=null||importing){notice("Apply or discard your draft before staging source.");return}
         val snippet=LocalWorkspaceReview.snippet(r.text,minOf(editor.selectionStart,editor.selectionEnd),maxOf(editor.selectionStart,editor.selectionEnd))
         AlertDialog.Builder(this).setTitle("Stage selected text in chat?").setView(preview("Review for private information. Proposed chat recipient: "+intent.getStringExtra(EXTRA_DESTINATION).orEmpty()+"\nOnly this text enters a draft. Sending requires a separate confirmation.\n\n"+snippet))
-            .setNegativeButton("Cancel",null).setPositiveButton("Stage selection"){_,_->setResult(RESULT_OK,Intent().putExtra(EXTRA_SNIPPET,snippet));finish()}.show()
+            .setNegativeButton("Cancel",null).setPositiveButton("Stage selection"){_,_->setResult(RESULT_OK,Intent().putExtra(EXTRA_SNIPPET,snippet));finish()}.show().withCanonicalStage()
     }
     private fun pickFile()=leave{
         if(project==null){notice("Create a project first.");return@leave}

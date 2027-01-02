@@ -18,6 +18,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.io.File
 
 /** Local native Android view interaction and pixel checks. No provider or network calls. */
 @RunWith(RobolectricTestRunner::class)
@@ -39,11 +40,45 @@ class NativeComposerControlsHostCheck {
     private fun draw(button: ImageButton): Bitmap =
         Bitmap.createBitmap(button.width, button.height, Bitmap.Config.ARGB_8888).also { button.draw(Canvas(it)) }
 
-    private fun assertCircle(button: ImageButton, expectedFill: Int, expectedIcon: Int) {
+    private fun approx(pixel: Int, expected: Int, alpha: Int) {
+        assertEquals("opacity", alpha.toDouble(), Color.alpha(pixel).toDouble(), 14.0)
+        assertEquals(Color.red(expected).toDouble(), Color.red(pixel).toDouble(), 14.0)
+        assertEquals(Color.green(expected).toDouble(), Color.green(pixel).toDouble(), 14.0)
+        assertEquals(Color.blue(expected).toDouble(), Color.blue(pixel).toDouble(), 14.0)
+    }
+    private fun assertAttach(button: ImageButton, enabled: Boolean) {
         draw(button).useBitmap { bmp ->
-            assertEquals("circle excludes corner", 0, Color.alpha(bmp.getPixel(1, 1)))
-            assertTrue("solid/gradient circular fill", colorNear(bmp.getPixel(bmp.width / 4, bmp.height / 2), expectedFill))
-            assertTrue("center glyph", colorNear(bmp.getPixel(bmp.width / 2, bmp.height / 2), expectedIcon))
+            val cx=bmp.width/2; val cy=bmp.height/2
+            val scale=button.drawable.intrinsicWidth/40f
+            val alpha=if(enabled)255 else 115
+            assertEquals("circle excludes corner",0,Color.alpha(bmp.getPixel(1,1)))
+            assertEquals("hollow ring has no tile/interior fill",0,Color.alpha(bmp.getPixel(cx+(10*scale).toInt(),cy+(10*scale).toInt())))
+            approx(bmp.getPixel(cx,cy),0xffd5a4ff.toInt(),alpha)
+            approx(bmp.getPixel(cx+(17*scale).toInt(),cy),0xffd5a4ff.toInt(),alpha)
+        }
+    }
+    private fun assertSend(button: ImageButton, enabled: Boolean, stop: Boolean=false) {
+        draw(button).useBitmap { bmp ->
+            val cx=bmp.width/2; val cy=bmp.height/2
+            val scale=button.drawable.intrinsicWidth/40f
+            val alpha=if(enabled)255 else 115
+            assertEquals("circle excludes corner",0,Color.alpha(bmp.getPixel(1,1)))
+            approx(bmp.getPixel(cx-(12*scale).toInt(),cy),0xff8b3ac4.toInt(),alpha)
+            approx(bmp.getPixel(cx,cy),0xffffffff.toInt(),alpha)
+            approx(bmp.getPixel(cx+(4*scale).toInt(),cy+(4*scale).toInt()),
+                if(stop)0xffffffff.toInt() else 0xff8b3ac4.toInt(),alpha)
+            if(!stop) approx(bmp.getPixel(cx,cy-(6*scale).toInt()),0xffffffff.toInt(),alpha)
+        }
+    }
+
+    private fun capture(view: View, name: String) {
+        System.getProperty("omh.stage.output")?.let { directory ->
+            Bitmap.createBitmap(view.width,view.height,Bitmap.Config.ARGB_8888).useBitmap { bitmap ->
+                view.draw(Canvas(bitmap))
+                File(directory,name+".png").outputStream().use {
+                    assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG,100,it))
+                }
+            }
         }
     }
 
@@ -88,8 +123,8 @@ class NativeComposerControlsHostCheck {
             assertEquals("Send", send.contentDescription.toString())
             assertTrue(attach.isEnabled)
             assertFalse(send.isEnabled)
-            assertCircle(attach, 0xff251d2d.toInt(), 0xfff3e9ff.toInt())
-            assertCircle(send, 0xff624878.toInt(), 0xffe6d7f4.toInt())
+            assertAttach(attach,true)
+            assertSend(send,false)
             tap(send)
             assertTrue(commands.isEmpty())
             tap(attach)
@@ -98,12 +133,20 @@ class NativeComposerControlsHostCheck {
             assertEquals("chooseModel", commands.last().name)
             composer.setText("draft retains existing semantics")
             assertTrue(send.isEnabled)
-            assertCircle(send, 0xffbd91e8.toInt(), 0xff211329.toInt())
-            draw(send).useBitmap { bitmap ->
-                val x = bitmap.width / 2 + bitmap.width / 12
-                val y = bitmap.height / 2 + bitmap.height / 12
-                assertTrue("arrow has empty lower-right quadrant", colorNear(bitmap.getPixel(x, y), 0xffbd91e8.toInt()))
-            }
+            assertSend(send,true)
+            // Robolectric's main-loop idle can reapply the default host decor size.
+            // Explicitly restore the requested phone/tablet viewport for the capture
+            // and prove its dimensions rather than merely naming the PNG.
+            root.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(height,View.MeasureSpec.EXACTLY))
+            root.layout(0,0,width,height)
+            assertEquals(width,root.width)
+            assertEquals(height,root.height)
+            assertAttach(attach,true)
+            assertSend(send,true)
+            capture(root,"chat-native-host-enabled-"+width)
+            capture(attach,"attach-native-vector-"+width)
+            capture(send,"send-native-vector-"+width)
             tap(send)
             assertEquals("send", commands.last().name)
             assertEquals("draft retains existing semantics", commands.last().payload.getString("text"))
@@ -116,12 +159,9 @@ class NativeComposerControlsHostCheck {
             val beforeDenied = commands.size
             tap(attach)
             assertEquals(beforeDenied, commands.size)
-            assertCircle(attach, 0xff201a27.toInt(), 0xffbcb2c8.toInt())
-            draw(send).useBitmap { bitmap ->
-                val x = bitmap.width / 2 + bitmap.width / 12
-                val y = bitmap.height / 2 + bitmap.height / 12
-                assertTrue("Stop has filled square instead of arrow", colorNear(bitmap.getPixel(x, y), 0xff211329.toInt()))
-            }
+            assertAttach(attach,false)
+            assertSend(send,true,stop=true)
+            capture(send,"stop-native-vector-"+width)
             tap(send)
             assertEquals("stop", commands.last().name)
             screen.render(state())
